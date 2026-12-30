@@ -1,0 +1,145 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rws-io/terraform-provider-rws/internal/client"
+)
+
+func TestSchemasAndTheirDocs(t *testing.T) {
+	ctx := t.Context()
+	p := New("test")()
+	var ps provider.SchemaResponse
+	p.Schema(ctx, provider.SchemaRequest{}, &ps)
+	check(t, ps.Schema.ValidateImplementation(ctx))
+	documented(t, "index.md", keys(ps.Schema.Attributes))
+	for _, f := range p.Resources(ctx) {
+		r := f()
+		var m resource.MetadataResponse
+		r.Metadata(ctx, resource.MetadataRequest{}, &m)
+		var s resource.SchemaResponse
+		r.Schema(ctx, resource.SchemaRequest{}, &s)
+		check(t, s.Schema.ValidateImplementation(ctx))
+		documented(t, "resources/"+strings.TrimPrefix(m.TypeName, "rws_")+".md", keys(s.Schema.Attributes))
+	}
+	for _, f := range p.DataSources(ctx) {
+		d := f()
+		var m datasource.MetadataResponse
+		d.Metadata(ctx, datasource.MetadataRequest{}, &m)
+		var s datasource.SchemaResponse
+		d.Schema(ctx, datasource.SchemaRequest{}, &s)
+		check(t, s.Schema.ValidateImplementation(ctx))
+		documented(t, "data-sources/"+strings.TrimPrefix(m.TypeName, "rws_")+".md", keys(s.Schema.Attributes))
+	}
+}
+
+func keys[V any](m map[string]V) (all []string) {
+	for k := range m {
+		all = append(all, k)
+	}
+	return all
+}
+
+func check(t *testing.T, d diag.Diagnostics) {
+	t.Helper()
+	if d.HasError() {
+		t.Error(d)
+	}
+}
+
+func documented(t *testing.T, file string, names []string) {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("../../docs", file))
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	for _, n := range names {
+		if !strings.Contains(string(text), "- `"+n+"` (") {
+			t.Errorf("docs/%s does not have %s", file, n)
+		}
+	}
+}
+
+func TestDated(t *testing.T) {
+	if !dated("debian-13-20261217", "debian-13") || dated("debian-13", "debian-13") || dated("debian-13-20261217", "debian-1") ||
+		dated("debian-13-20261217", "") || dated("debian-13-2026", "debian-13") || dated("debian-12-20261217", "debian-13") {
+		t.Error("a dated name is the name, a dash and eight digits")
+	}
+}
+
+func validate(v validator.String, s string) diag.Diagnostics {
+	var resp validator.StringResponse
+	v.ValidateString(context.Background(), validator.StringRequest{Path: path.Root("x"), ConfigValue: types.StringValue(s)}, &resp)
+	return resp.Diagnostics
+}
+
+func TestValidators(t *testing.T) {
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA"
+	for _, c := range []struct {
+		v         validator.String
+		good, bad []string
+	}{
+		{nameValidator(), []string{"a", "web-1", strings.Repeat("a", 20)}, []string{"", "1a", "a-", "A", "a_b", strings.Repeat("a", 21)}},
+		{memoryValidator(), []string{"512M", "2G"}, []string{"", "2", "2T", "0G", "2g", "2GB", "1.5G"}},
+		{diskValidator(), []string{"20G", "1T"}, []string{"", "20", "20480M", "020G"}},
+		{publicKeyValidator{}, []string{key, key + " a comment", key + "\n"},
+			[]string{"", "ssh-ed25519", key + "\n" + key, "-----BEGIN OPENSSH PRIVATE KEY-----", "ssh-dss AAAA"}},
+	} {
+		for _, s := range c.good {
+			if d := validate(c.v, s); d.HasError() {
+				t.Errorf("%q is refused: %v", s, d)
+			}
+		}
+		for _, s := range c.bad {
+			if d := validate(c.v, s); !d.HasError() {
+				t.Errorf("%q is allowed", s)
+			}
+		}
+	}
+	for _, d := range validate(publicKeyValidator{}, "PRIVATE-STUFF") {
+		if strings.Contains(d.Summary()+d.Detail(), "PRIVATE-STUFF") {
+			t.Error("the value is said")
+		}
+	}
+}
+
+func TestSay(t *testing.T) {
+	var d diag.Diagnostics
+	say(&d, "Not made", &client.Error{Code: client.CodeInvalid, Message: "too small", Field: "disk"})
+	say(&d, "Not made", &client.Error{Code: client.CodeOverQuota, Message: "no room", Field: "elsewhere"})
+	say(&d, "Not made", errors.New("plain"))
+	if at, ok := d[0].(diag.DiagnosticWithPath); !ok || !at.Path().Equal(path.Root("disk")) {
+		t.Error("the error is not at its field")
+	}
+	if _, ok := d[1].(diag.DiagnosticWithPath); ok || !strings.Contains(d[1].Detail(), "rws_tenant") {
+		t.Error(d[1])
+	}
+}
+
+func TestRead(t *testing.T) {
+	m := vmModel{Image: types.StringValue("debian-13"), Memory: types.StringValue("1024M"), Disk: types.StringValue("10G")}
+	vm := &client.VM{Name: "a", Image: "debian-13-20261217", Memory: "1G", Disk: "10G", Cores: 1, Power: "running", Status: "running"}
+	m.read(vm)
+	if m.Image.ValueString() != "debian-13" || m.Memory.ValueString() != "1024M" {
+		t.Error("what is written stays:", m.Image, m.Memory)
+	}
+	vm.Image, vm.Memory = "debian-12", "2G"
+	m.read(vm)
+	if m.Image.ValueString() != "debian-12" || m.Memory.ValueString() != "2G" {
+		t.Error("what differs is taken over:", m.Image, m.Memory)
+	}
+}

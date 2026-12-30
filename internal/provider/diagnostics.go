@@ -1,0 +1,40 @@
+package provider
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+
+	"github.com/rws-io/terraform-provider-rws/internal/client"
+)
+
+// what to do about each code, where there is something to add to the API's own words
+var advice = map[string]string{
+	client.CodeUnauthorized: "The access key is wrong, or it was revoked. Nothing was read or changed.",
+	client.CodeBusy:         "Another change of this tenant is still at work. Apply again later, or give it longer in timeouts.",
+	client.CodeOtherChanges: "The tenant has other changes waiting beside this VM's. Nothing was applied. " +
+		"Have them applied or taken back in the RWS console, then apply again.",
+	client.CodeOverQuota:   "The data source rws_tenant shows the quota and what is used of it.",
+	client.CodeUnsupported: "This RWS cannot do that yet.",
+	client.CodeUnreachable: "The API is up, but what does its work does not answer. Try again later.",
+}
+
+var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "power"}
+
+// say adds an error of the API, at the attribute it names.
+func say(diags *diag.Diagnostics, summary string, err error) {
+	text := err.Error()
+	var e *client.Error
+	if errors.As(err, &e) {
+		if more := advice[e.Code]; more != "" {
+			text += "\n\n" + more
+		}
+		if slices.Contains(fields, e.Field) {
+			diags.AddAttributeError(path.Root(e.Field), summary, text)
+			return
+		}
+	}
+	diags.AddError(summary, text)
+}

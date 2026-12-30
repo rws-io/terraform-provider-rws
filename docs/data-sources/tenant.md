@@ -1,0 +1,34 @@
+---
+page_title: "rws_tenant Data Source - RWS"
+description: |-
+  The tenant that the access key is of, with its quota and network.
+---
+
+# rws_tenant (Data Source)
+
+The tenant that the access key is of, with its quota and network.
+
+## Example Usage
+
+```terraform
+data "rws_tenant" "me" {}
+
+output "quota" {
+  value = { for q in data.rws_tenant.me.quota : q.name => "${q.used} of ${q.limit}" }
+}
+```
+
+## Schema
+
+### Read-Only
+
+- `tenant` (String) The tenant's name.
+- `site` (String) The site the access key is for.
+- `status` (String) The tenant's status.
+- `quota` (Attributes List) What the tenant has and may have at this site.
+  - `name` (String) What is counted, such as `cores` or `memory`.
+  - `used` (String) How much is used, as a text: a number, or a size such as `2G`.
+  - `limit` (String) How much there may be, written the same way.
+- `network` (Attributes) The tenant's network.
+  - `cidr` (String) Its range of addresses.
+  - `gateway` (String) The address of its router.

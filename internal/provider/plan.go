@@ -1,0 +1,81 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+
+	"github.com/rws-io/terraform-provider-rws/internal/sizes"
+)
+
+// What the private state holds beside a VM.
+const (
+	privateImage    = "image"    // the image as the API last said it, perhaps with its date
+	privateChange   = "change"   // the change that makes the VM, while its end was not seen
+	privateImported = "imported" // true when the VM was imported and its own ssh key is not known
+)
+
+type privateGetter interface {
+	GetKey(context.Context, string) ([]byte, diag.Diagnostics)
+}
+
+func getPrivate[T any](ctx context.Context, p privateGetter, key string) (v T) {
+	if b, _ := p.GetKey(ctx, key); len(b) > 0 {
+		_ = json.Unmarshal(b, &v)
+	}
+	return v
+}
+
+type privateSetter interface {
+	SetKey(context.Context, string, []byte) diag.Diagnostics
+}
+
+func setPrivate(ctx context.Context, p privateSetter, key string, v any) diag.Diagnostics {
+	b, _ := json.Marshal(v)
+	return p.SetKey(ctx, key, b)
+}
+
+var imageDate = regexp.MustCompile(`^-[0-9]{8}$`)
+
+// dated says whether full is the image name with a date: debian-13-20261217 is debian-13.
+func dated(full, name string) bool {
+	rest, ok := strings.CutPrefix(full, name)
+	return ok && name != "" && imageDate.MatchString(rest)
+}
+
+func sameImage(said, written string) bool { return said == written || dated(said, written) }
+
+// sameText is a plan modifier for a text that can be written in more than one way.
+type sameText struct {
+	description string
+	same        func(state, config string) bool
+}
+
+func (m sameText) Description(context.Context) string         { return m.description }
+func (m sameText) MarkdownDescription(context.Context) string { return m.description }
+
+// PlanModifyString keeps the state's text where the new one means the same, so there is nothing to change.
+func (m sameText) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if has(req.StateValue) && has(req.PlanValue) && m.same(req.StateValue.ValueString(), req.PlanValue.ValueString()) {
+		resp.PlanValue = req.StateValue
+	}
+}
+
+func sameSize() planmodifier.String {
+	return sameText{"The same amount written in another unit is no change.", sizes.Equal}
+}
+
+func sameKey() planmodifier.String {
+	return sameText{"Space around the key is no change.", func(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }}
+}
+
+func has(v interface {
+	IsNull() bool
+	IsUnknown() bool
+}) bool {
+	return !v.IsNull() && !v.IsUnknown()
+}
