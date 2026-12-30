@@ -1,0 +1,93 @@
+# terraform-provider-rws
+
+The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, over the RWS API.
+
+- [The provider](docs/index.md)
+- Resource [`rws_vm`](docs/resources/vm.md)
+- Data sources [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
+
+It is on no registry yet. Install it from this repository.
+
+## Install
+
+Go 1.27 and OpenTofu are needed. Build it into a directory of your own, a local mirror:
+
+    scripts/install-local ~/.local/share/tofu/mirror
+
+Then tell OpenTofu about the mirror, in `~/.tofurc`, or in any file that `TF_CLI_CONFIG_FILE` names:
+
+    provider_installation {
+      filesystem_mirror {
+        path    = "/home/me/.local/share/tofu/mirror"
+        include = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
+      }
+      direct {
+        exclude = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
+      }
+    }
+
+The path is written in full: `~` is not read there. After `tofu init`, the lock file holds the hash of the build. When
+the provider is built again from other source under the same version, `tofu init` refuses it: delete the
+`rws-io/rws` block from `.terraform.lock.hcl` and init again.
+
+### While working on the provider
+
+`dev_overrides` takes the built file from a directory, with no version, lock file or `tofu init`:
+
+    go build -o bin/ .
+
+    provider_installation {
+      dev_overrides {
+        "rws-io/rws" = "/path/to/terraform-provider-rws/bin"
+      }
+      direct {}
+    }
+
+## Use
+
+Make an access key on the tenant's page of the RWS console. Its secret is shown once.
+
+    export RWS_ENDPOINT=https://console.example.com
+    export RWS_ACCESS_KEY=RWSK...
+    export RWS_SECRET_KEY=...
+
+`main.tf`, also in [examples/complete](examples/complete/main.tf):
+
+    terraform {
+      required_providers {
+        rws = {
+          source  = "rws-io/rws"
+          version = "~> 0.1"
+        }
+      }
+    }
+
+    provider "rws" {}
+
+    resource "rws_vm" "demo" {
+      name   = "demo"
+      image  = "debian-13"
+      cores  = 1
+      memory = "2G"
+      disk   = "20G"
+    }
+
+    output "ssh" {
+      value = "${rws_vm.demo.user}@${rws_vm.demo.address}"
+    }
+
+Then:
+
+    tofu init
+    tofu apply
+    tofu plan      # no changes
+    tofu destroy
+
+## Test
+
+    go test ./...                    # without tofu
+    TF_ACC=1 go test ./...           # with a real tofu, against a fake of the API
+
+`RWS_TEST_TOFU` names the tofu to run, else the one on the `PATH`. With `RWS_TEST_ENDPOINT`, `RWS_TEST_ACCESS_KEY` and
+`RWS_TEST_SECRET_KEY` set, one more test makes and removes a VM called `rws-provider-test` at that API.
+No test reads or writes your own OpenTofu settings.
