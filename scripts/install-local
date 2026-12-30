@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Build the provider and put it in a local filesystem mirror, for OpenTofu and for Terraform.
+#   scripts/install-local DIRECTORY
+# GOOS and GOARCH choose another platform than this one.
+set -euo pipefail
+
+[[ $# -eq 1 && -n "$1" && "$1" != -* ]] || { echo "usage: scripts/install-local DIRECTORY" >&2; exit 64; }
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -p "$1"
+mirror="$(cd "$1" && pwd)"
+version="$(< "$root/VERSION")"
+platform="$(cd "$root" && go env GOOS)_$(cd "$root" && go env GOARCH)"
+
+for host in registry.opentofu.org registry.terraform.io; do
+  dir="$mirror/$host/rws-io/rws/$version/$platform"
+  mkdir -p "$dir"
+  # the same source gives the same file, and so the same hash in a lock file
+  (cd "$root" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$version" \
+    -o "$dir/terraform-provider-rws_v$version" .)
+  echo "$dir"
+done
