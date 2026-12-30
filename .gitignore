@@ -1,0 +1,8 @@
+/dist/
+/bin/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+crash.log
