@@ -21,6 +21,7 @@ const (
 	CodeTooMany      = "too_many"
 	CodeRefused      = "refused"
 	CodeUnreachable  = "unreachable"
+	CodeFailed       = "failed" // a fault in the console itself
 )
 
 // Error is what the API answered when it did not do what was asked.

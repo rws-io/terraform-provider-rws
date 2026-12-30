@@ -345,18 +345,25 @@ func TestAnotherServersAnswerForgetsNothing(t *testing.T) {
 	p.empty()
 }
 
-// interrupt stops an apply as Ctrl-C does, once the VM is there.
+// interrupt stops an apply as Ctrl-C does, once the create is accepted.
 func (p *place) interrupt() string {
+	p.t.Helper()
+	p.fake.Forget()
+	return p.interruptWhen(func() bool { return p.fake.Count("GET", "/changes") > 0 })
+}
+
+func (p *place) interruptWhen(now func() bool) string {
 	p.t.Helper()
 	c, out := p.command("apply", "-auto-approve")
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
 		p.t.Fatal(err)
 	}
-	for end := time.Now().Add(20 * time.Second); p.fake.Count("GET", "/changes") == 0; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); !now(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			_ = c.Process.Kill()
-			p.t.Fatal("it was never asked for", out)
+			_ = c.Wait()
+			p.t.Fatal("it was never asked for\n", out)
 		}
 	}
 	if err := c.Process.Signal(syscall.SIGINT); err != nil {
@@ -388,6 +395,44 @@ func TestInterrupted(t *testing.T) {
 		t.Fatalf("%+v %v", v, p.vm())
 	}
 	p.ok("destroy", "-auto-approve")
+}
+
+// The real API knows a VM only when its job has written it down.
+func TestInterruptedBeforeTheVMIsKnown(t *testing.T) {
+	p := newPlace(t)
+	p.fake.Work, p.fake.Late = 8*time.Second, true
+	p.write(vm("demo", small))
+	p.interrupt()
+	p.empty()
+	p.ok("destroy", "-auto-approve")
+	if v := p.fake.Get("demo"); v != nil || p.vm() != nil {
+		t.Fatalf("left behind: %+v", v)
+	}
+	if n := p.fake.Count("POST", ""); n != 1 {
+		t.Fatal("asked for", n, "times")
+	}
+}
+
+// Someone else makes a VM of the name between the acceptance and the work.
+func TestTakenAfterItWasAccepted(t *testing.T) {
+	taken := &fakeapi.Error{Code: "taken", Message: "there is a VM called demo"}
+	p := newPlace(t)
+	p.write(vm("demo", small))
+	p.fake.FailNext, p.fake.FailKeeps = taken, true
+	p.fails("(taken)", "apply", "-auto-approve")
+	if p.vm() != nil {
+		t.Fatal("another's VM is in the state")
+	}
+	p.fake.Remove("demo")
+	p.fake.Lock()
+	p.fake.FailNext, p.fake.Work = taken, 5*time.Second
+	p.fake.Unlock()
+	p.interrupt()
+	time.Sleep(5 * time.Second)
+	p.ok("destroy", "-auto-approve", "-refresh=false")
+	if p.vm() != nil || p.fake.Get("demo") == nil || p.fake.Count("DELETE", "") != 0 {
+		t.Fatal("another's VM was touched")
+	}
 }
 
 func TestTimeout(t *testing.T) {
@@ -606,5 +651,45 @@ func TestRealAPI(t *testing.T) {
 	}
 	p.write(vm(name, body))
 	p.fails("non-existent remote object", "import", "rws_vm.demo", name)
+
+	// two applies of one tenant at once: the second is told to ask again
+	other := placeAt(t, endpoint, os.Getenv("RWS_TEST_ACCESS_KEY"), os.Getenv("RWS_TEST_SECRET_KEY"))
+	other.write(vm(name+"-b", body))
+	c, out := other.command("apply", "-auto-approve")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	try("beside another apply", body)
+	if err := c.Wait(); err != nil {
+		t.Error("the other apply:", out)
+	}
+	other.ok("destroy", "-auto-approve")
+	p.empty()
+	p.write("")
+	p.apply()
+
+	// interrupted once it is accepted, and removed at once
+	p.write(vm(name, body))
+	begun := time.Now()
+	if out := p.interruptWhen(func() bool { return time.Since(begun) > 2*time.Second }); p.vm() == nil {
+		t.Error("the interrupted VM is not in the state:", out)
+	} else if p.vm()["tainted"] != false {
+		t.Error("the interrupted VM is tainted:", out)
+	}
+	p.empty()
+	p.ok("destroy", "-auto-approve")
+	p.write(vm(name, body))
+	p.fails("non-existent remote object", "import", "rws_vm.demo", name)
+	t.Log("interrupted: done")
+
+	p.write(`resource "rws_vm" "many" {
+  count = 3
+  name  = "rws-provider-test${count.index}"` + body + "}\n")
+	if out, code := p.run("apply", "-auto-approve"); code != 0 {
+		t.Error("three at once:", out)
+	} else {
+		p.empty()
+		t.Log("three at once: done")
+	}
 	try("create with its own key", body+"\n ssh_public_key = \""+key+"\"")
 }

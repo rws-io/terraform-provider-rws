@@ -81,6 +81,7 @@ type Server struct {
 	VMs        map[string]*VM
 	MaxVMs     int
 	Dated      bool   // answer an image's dated name
+	Late       bool   // a new VM is not found until its change is done
 	FailNext   *Error // the next change fails with this
 	FailKeeps  bool   // and its VM stays
 	NoKeys     bool   // ssh_public_key is unsupported
@@ -223,7 +224,7 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		}
 	case r.Method == "POST" && path == "/vms":
 		return s.create(r.Header.Get("Idempotency-Key"), body)
-	case what == "vms" && s.VMs[name] != nil:
+	case what == "vms" && s.VMs[name] != nil && (!s.Late || s.VMs[name].Status != "pending"):
 		v := s.VMs[name]
 		switch r.Method {
 		case "GET":

@@ -280,6 +280,11 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, ch.ID)...)
 
 	err = r.client.Wait(ctx, ch)
+	if errors.As(err, new(*client.ChangeError)) && client.HasCode(err, client.CodeTaken) {
+		resp.State.RemoveResource(ctx) // the VM there is another's: kept in the state, it would be removed
+		say(&resp.Diagnostics, summary, err)
+		return
+	}
 	var vm *client.VM
 	if err == nil || errors.As(err, new(*client.ChangeError)) {
 		var readErr error
@@ -320,6 +325,32 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 }
 
+// errNotOurs: the name was taken by another VM after the create was accepted. That VM is never touched.
+var errNotOurs = errors.New("the VM of this name is not the one that was asked for here")
+
+// settle looks at the create of an apply that stopped early, and with wait waits for its end. Until RWS has it
+// written down, it says that the VM is not found, and a removal asked for then would leave the VM behind.
+func (r *vmResource) settle(ctx context.Context, p privateGetter, wait bool) (running bool, err error) {
+	id := getPrivate[client.ID](ctx, p, privateChange)
+	if id == "" {
+		return false, nil
+	}
+	ch, err := r.client.Change(ctx, id)
+	if err == nil && ch.State == client.StateRunning && !wait {
+		return true, nil
+	}
+	if err == nil {
+		err = r.client.Wait(ctx, ch)
+	}
+	switch {
+	case errors.As(err, new(*client.ChangeError)) && client.HasCode(err, client.CodeTaken):
+		return false, errNotOurs
+	case errors.As(err, new(*client.ChangeError)), client.HasCode(err, client.CodeNotFound):
+		return false, nil // how it went is seen at the VM
+	}
+	return false, err
+}
+
 // update asks for a change and answers the VM after it.
 func (r *vmResource) update(ctx context.Context, name string, p client.VMPatch) (*client.VM, error) {
 	if p != (client.VMPatch{}) {
@@ -343,16 +374,19 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	name := m.Name.ValueString()
-	making := getPrivate[client.ID](ctx, req.Private, privateChange)
-	vm, err := r.client.VM(ctx, name)
-	if client.HasCode(err, client.CodeNotFound) {
-		if making != "" {
-			// an apply that stopped early: it may not be there yet
-			if ch, err := r.client.Change(ctx, making); err == nil && ch.State == client.StateRunning {
-				return
-			}
-		}
+	making, err := r.settle(ctx, req.Private, false)
+	if errors.Is(err, errNotOurs) {
 		resp.State.RemoveResource(ctx)
+		return
+	}
+	var vm *client.VM
+	if err == nil {
+		vm, err = r.client.VM(ctx, name)
+	}
+	if client.HasCode(err, client.CodeNotFound) {
+		if !making { // else it may not be there yet
+			resp.State.RemoveResource(ctx)
+		}
 		return
 	}
 	if err != nil {
@@ -362,7 +396,7 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	m.read(vm)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImage, vm.Image)...)
-	if making != "" && vm.Status != "pending" {
+	if !making && getPrivate[client.ID](ctx, req.Private, privateChange) != "" {
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, "")...)
 	}
 }
@@ -388,7 +422,10 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	defer cancel()
 
 	// on an error the old state stays, and the next plan reads what became of it
-	vm, err := r.update(ctx, name, patch(plan, state))
+	var vm *client.VM
+	if _, err = r.settle(ctx, req.Private, true); err == nil {
+		vm, err = r.update(ctx, name, patch(plan, state))
+	}
 	if err != nil {
 		say(&resp.Diagnostics, summary, err)
 		return
@@ -440,9 +477,14 @@ func (r *vmResource) Delete(ctx context.Context, req resource.DeleteRequest, res
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
-		var ch *client.Change
-		if ch, err = r.client.DeleteVM(ctx, name); err == nil {
-			err = r.client.Wait(ctx, ch)
+		if _, err = r.settle(ctx, req.Private, true); errors.Is(err, errNotOurs) {
+			return // there is nothing of ours
+		}
+		if err == nil {
+			var ch *client.Change
+			if ch, err = r.client.DeleteVM(ctx, name); err == nil {
+				err = r.client.Wait(ctx, ch)
+			}
 		}
 	}
 	if err != nil && !client.HasCode(err, client.CodeNotFound) {
