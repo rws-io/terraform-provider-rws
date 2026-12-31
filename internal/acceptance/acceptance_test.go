@@ -2,6 +2,7 @@
 //
 // It speaks to the fake in internal/fakeapi, or, for the tests that can, to a real API when RWS_TEST_ENDPOINT,
 // RWS_TEST_ACCESS_KEY and RWS_TEST_SECRET_KEY are set. RWS_TEST_TOFU is the tofu to run, else the one on the PATH.
+// RWS_TEST_MIRROR is a mirror that has the provider already, such as a release's zips; else it is built.
 package acceptance
 
 import (
@@ -34,6 +35,9 @@ func TestMain(m *testing.M) {
 func run(m *testing.M) int {
 	if tofu = os.Getenv("RWS_TEST_TOFU"); tofu == "" {
 		tofu = "tofu"
+	}
+	if mirror = os.Getenv("RWS_TEST_MIRROR"); mirror != "" {
+		return m.Run()
 	}
 	var err error
 	if mirror, err = os.MkdirTemp("", "rws-mirror"); err != nil {

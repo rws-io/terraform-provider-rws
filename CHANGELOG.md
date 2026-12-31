@@ -8,6 +8,7 @@
   `ssh_public_key` out of the files no longer makes the VM anew, nor does another comment after the key.
 - An imported VM's `ssh_public_key` is read from RWS, and one that differs makes the VM anew. It was noted unchecked.
 - `rws_vms` has `ssh_public_key` and `tenant_keys` of each VM.
+- Compiled releases, for macOS, Linux and Windows on amd64 and arm64: nobody builds the provider to use it.
 
 ## 0.1.0
 

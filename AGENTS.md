@@ -16,4 +16,22 @@ The OpenTofu provider for RWS. README.md says how it is built, installed and tes
   seen (`settle`). A create that ends in `taken` met another's VM: it is never kept in the state, nor removed.
 - A new attribute needs its line in docs/; a test compares them. docs/ is written by hand.
 - Before a commit: `gofmt -l .`, `go vet ./...`, staticcheck, `TF_ACC=1 go test ./...`.
-- A release: `VERSION`, `CHANGELOG.md`. Pushing, tagging and publishing are the person's.
+
+## A release
+
+- **vrm releases it** (anfs's release manager; the resource is `releases/terraform-provider-rws` in rws/extensions): it
+  sets `VERSION`, tags and pushes, and waits for the checksums. Nobody pushes a tag by hand; a release is the person's go.
+- **Before the cut**, `CHANGELOG.md` has the version's section (`## X.Y.Z`), for the people who use the provider. It is
+  the GitHub release's text (`scripts/release-notes`). vrm's own notes stay in RWS's document store.
+- **The tag's workflow** (`release.yml`) refuses a tag that is not `VERSION`'s or has no section, runs `test.yml`, then
+  goreleaser (`.goreleaser.yml`). The registries read the names of the files: change none.
+- **Try the build here**, publishing nothing, then test what it made:
+
+      GORELEASER_CURRENT_TAG=v$(cat VERSION) mise exec goreleaser@2.20.7 -- goreleaser release --snapshot --clean
+      scripts/release-mirror dist /tmp/rws-mirror
+      TF_ACC=1 RWS_TEST_MIRROR=/tmp/rws-mirror go test ./internal/acceptance
+
+- **Signing is off.** OpenTofu's registry does not ask for a key, but `tofu init` fails without a `SHA256SUMS.sig`, so
+  `scripts/sign` writes one that says there is none. The secrets `GPG_PRIVATE_KEY` (RSA) and `GPG_PASSPHRASE` turn
+  signing on. Give the registry the public key only after a signed release: from then on OpenTofu refuses every version
+  that is not signed with it. Terraform's registry takes signed releases only.

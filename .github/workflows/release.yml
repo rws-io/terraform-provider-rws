@@ -1,0 +1,64 @@
+# A tag vX.Y.Z builds the provider for every platform and makes the GitHub release that the registries read.
+# The tag is made by vrm, RWS's release manager, which waits for the release's SHA256SUMS: AGENTS.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is VERSION's, and CHANGELOG.md has its section
+        run: scripts/release-notes "$GITHUB_REF_NAME"
+
+  test:
+    needs: check
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # makes the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # what is released is built from nothing
+      - name: The release's text
+        run: scripts/release-notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      # The secret GPG_PRIVATE_KEY is optional: without it the release says that it is not signed (scripts/sign).
+      - name: Import the signing key, when there is one
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          [[ -n "$GPG_PRIVATE_KEY" ]] || { echo "no GPG_PRIVATE_KEY: the release is not signed"; exit 0; }
+          gpg --batch --import <<< "$GPG_PRIVATE_KEY"
+          fingerprint="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          [[ -n "$fingerprint" ]] || { echo "GPG_PRIVATE_KEY holds no secret key"; exit 1; }
+          echo "GPG_FINGERPRINT=$fingerprint" >> "$GITHUB_ENV"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --clean --release-notes=${{ runner.temp }}/notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}

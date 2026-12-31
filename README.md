@@ -16,8 +16,10 @@ Nothing to build: OpenTofu downloads the compiled provider on `tofu init`. Your 
       }
     }
 
-The first release is being prepared, and the provider is not in OpenTofu's registry before that. To try it
-until then, see [Development](#development).
+Then `tofu init`. Each release has it for macOS, Linux and Windows, on amd64 and arm64.
+
+The provider is not in OpenTofu's registry yet, and `tofu init` does not find it before it is. To try it until then,
+see [Development](#development).
 
 ## Use
 
@@ -88,6 +90,13 @@ The path is written in full: `~` is not read there. After `tofu init`, the lock 
 the provider is built again from other source under the same version, `tofu init` refuses it: delete the
 `rws-io/rws` block from `.terraform.lock.hcl` and init again.
 
+### From a release's files
+
+The same mirror, with nothing to build: download a release's zips and its `SHA256SUMS` from GitHub into a directory.
+This checks them and puts them in the mirror as they are:
+
+    scripts/release-mirror DOWNLOADS ~/.local/share/tofu/mirror
+
 ### Without installing
 
 `dev_overrides` takes the built file from a directory, with no version, lock file or `tofu init`:
@@ -108,4 +117,5 @@ the provider is built again from other source under the same version, `tofu init
 
 `RWS_TEST_TOFU` names the tofu to run, else the one on the `PATH`. With `RWS_TEST_ENDPOINT`, `RWS_TEST_ACCESS_KEY` and
 `RWS_TEST_SECRET_KEY` set, one more test makes and removes a VM called `rws-provider-test` at that API.
+`RWS_TEST_MIRROR` names a mirror with the provider in it, such as a release's zips, to test that and build nothing.
 No test reads or writes your own OpenTofu settings.

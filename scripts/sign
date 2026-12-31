@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Sign a release's checksums, when there is a key.
+#   scripts/sign SUMS SIGNATURE
+# GPG_FINGERPRINT names the key, imported before, and GPG_PASSPHRASE opens it. With no key, SIGNATURE says in plain
+# words that there is none: OpenTofu fetches this file even for a provider whose key it was never given, and `tofu init`
+# fails when it is not there. It is not checked then. AGENTS.md says what a key changes.
+set -euo pipefail
+
+[[ $# -eq 2 ]] || { echo "usage: scripts/sign SUMS SIGNATURE" >&2; exit 64; }
+
+if [[ -z "${GPG_FINGERPRINT:-}" ]]; then
+  echo "Not signed: this release has no GPG signature. Its checksums are in ${1##*/}." > "$2"
+  echo "no GPG key: ${2##*/} says that the release is not signed"
+  exit 0
+fi
+
+gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --local-user "$GPG_FINGERPRINT" \
+  --output "$2" --detach-sign "$1" <<< "${GPG_PASSPHRASE:-}"
+gpg --batch --verify "$2" "$1"

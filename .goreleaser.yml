@@ -1,0 +1,48 @@
+# What a release is made of, with the names that OpenTofu's and Terraform's registries read.
+# The tag's workflow runs it (.github/workflows/release.yml). To try it here: AGENTS.md.
+version: 2
+
+project_name: terraform-provider-rws
+
+builds:
+  - binary: "{{ .ProjectName }}_v{{ .Version }}"
+    env: [CGO_ENABLED=0]
+    # as scripts/install-local: the same source gives the same file
+    flags: [-trimpath, -buildvcs=false]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    # the plain names of the platforms, with no variant after them
+    goamd64: [v1]
+
+archives:
+  - formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # the binary alone
+    files: [none*]
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
+  algorithm: sha256
+  extra_files: &manifest
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+signs:
+  - artifacts: checksum
+    cmd: scripts/sign
+    args: ["${artifact}", "${signature}"]
+    signature: "${artifact}.sig"
+    output: true
+
+snapshot:
+  # a trial build has the names of the release; it is never published
+  version_template: "{{ .Version }}"
+
+changelog:
+  disable: true # the release's text is its section of CHANGELOG.md
+
+release:
+  prerelease: auto
+  extra_files: *manifest

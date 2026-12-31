@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Print a version's section of CHANGELOG.md; fail when the tag is not VERSION's, or there is no such section.
+#   scripts/release-notes TAG
+set -euo pipefail
+
+[[ $# -eq 1 ]] || { echo "usage: scripts/release-notes TAG" >&2; exit 64; }
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+version="$(< "$root/VERSION")"
+[[ "$1" == "v$version" ]] || { echo "the tag is $1, and VERSION says $version" >&2; exit 1; }
+
+notes="$(awk -v v="$version" '/^## / { on = ($2 == v); next } on' "$root/CHANGELOG.md")"
+[[ -n "${notes//[[:space:]]/}" ]] || { echo "CHANGELOG.md has no section $version" >&2; exit 1; }
+printf '%s\n' "$notes"
