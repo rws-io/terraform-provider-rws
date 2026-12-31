@@ -196,7 +196,8 @@ const bare = `
 
 const small = bare + "  tenant_keys = true\n"
 
-const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA test"
+// a whole key: Proxmox refuses another, once the VM is half made
+const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINovesILIKWKfXNyA3YZyhCURCtq34OZTBzT7/LCMTtl test"
 
 const withKey = "\n ssh_public_key = \"" + key + "\"\n"
 
@@ -367,7 +368,7 @@ func TestAnAPIThatDoesNotSayTheKeys(t *testing.T) {
 	if p.vm()["ssh_public_key"] != key {
 		t.Fatal(p.vm())
 	}
-	p.write(vm("demo", bare+strings.Replace(withKey, "IA test", "IB test", 1)))
+	p.write(vm("demo", bare+strings.Replace(withKey, "tl test", "tm test", 1)))
 	p.plans("forces replacement")
 
 	p.ok("state", "rm", "rws_vm.demo")
@@ -465,7 +466,7 @@ func TestImportKeepsWhoLogsIn(t *testing.T) {
 	p.plans("0 to add, 1 to change, 0 to destroy")
 	p.apply()
 	p.empty()
-	p.write(vm("demo", bare+strings.Replace(withKey, "IA test", "IB test", 1)))
+	p.write(vm("demo", bare+strings.Replace(withKey, "tl test", "tm test", 1)))
 	p.plans("forces replacement") // the API said that it is another
 	if v := p.fake.Get("demo"); v.Made != 1 {
 		t.Fatalf("%+v", v)
