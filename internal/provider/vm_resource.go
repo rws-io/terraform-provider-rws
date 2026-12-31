@@ -92,7 +92,7 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 			},
 			"disk": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Its disk, such as `20G`. It grows in place and keeps its data. A smaller one is refused.",
+				MarkdownDescription: "Its disk, such as `20G`. It grows in place and keeps its data. A smaller one is refused, unless the VM is made anew.",
 				Validators:          []validator.String{diskValidator()},
 				PlanModifiers:       []planmodifier.String{sameSize()},
 			},
@@ -223,8 +223,22 @@ func tenantKeysReplace(plan, state types.Bool) bool {
 func wayIn(plan vmModel, diags *diag.Diagnostics) {
 	if plan.SSHPublicKey.IsNull() && !plan.TenantKeys.IsUnknown() && !plan.TenantKeys.ValueBool() {
 		diags.AddAttributeError(path.Root("ssh_public_key"), "Nobody could log in to the VM",
-			"Give it an ssh_public_key, or tenant_keys = true for the tenant's.")
+			"Give it an ssh_public_key, or tenant_keys = true for the tenant's."+destroyAnyway)
 	}
+}
+
+// Before a destroy OpenTofu plans as for an apply, to read how things are, and does not tell the provider which one it
+// is: an error at plan time stops the destroy too. So a plan warns, and the apply refuses. It is an error at plan
+// time only where the apply would destroy a VM before it could refuse to make the new one.
+const destroyAnyway = "\n\nTo destroy it as the files are, use tofu destroy -refresh=false."
+
+// shrinks says it of a disk that would be smaller in place.
+func shrinks(plan, state vmModel) (summary, text string, is bool) {
+	if !has(plan.Disk) || !sizes.Less(plan.Disk.ValueString(), state.Disk.ValueString()) {
+		return "", "", false
+	}
+	return "A disk does not shrink", fmt.Sprintf("The VM %s has a disk of %s, and %s is smaller. Write %s or more. To have a smaller disk, "+
+		"make a new VM: its data is lost.", state.Name.ValueString(), state.Disk.ValueString(), plan.Disk.ValueString(), state.Disk.ValueString()), true
 }
 
 func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
@@ -248,12 +262,8 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	if anew {
 		wayIn(plan, &resp.Diagnostics)
 	}
-	if !anew &&
-		has(plan.Disk) && sizes.Less(plan.Disk.ValueString(), state.Disk.ValueString()) {
-		resp.Diagnostics.AddAttributeError(path.Root("disk"), "A disk does not shrink",
-			fmt.Sprintf("The VM %s has a disk of %s, and %s is smaller. Write %s or more. To have a smaller disk, "+
-				"make a new VM: its data is lost.", state.Name.ValueString(), state.Disk.ValueString(), plan.Disk.ValueString(), state.Disk.ValueString()))
-		return
+	if summary, text, is := shrinks(plan, state); is && !anew {
+		resp.Diagnostics.AddAttributeWarning(path.Root("disk"), summary, "An apply will refuse this. "+text)
 	}
 	if state.SSHPublicKey.IsNull() && has(plan.SSHPublicKey) && getPrivate[bool](ctx, req.Private, privateImported) {
 		resp.Diagnostics.AddAttributeWarning(path.Root("ssh_public_key"), "The key of an imported VM is not checked",
@@ -491,6 +501,10 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	limit, diags := plan.Timeouts.Update(ctx, updateTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if summary, text, is := shrinks(plan, state); is {
+		resp.Diagnostics.AddAttributeError(path.Root("disk"), summary, text+" Nothing was changed at this VM.")
 		return
 	}
 	name := state.Name.ValueString()

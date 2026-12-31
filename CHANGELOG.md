@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- `tofu destroy` is no longer refused when the files give a VM a smaller disk than it has, nor is
+  `tofu apply -replace`. A plan now warns of a disk that would shrink in place, and the apply refuses it, before it
+  changes anything at that VM: OpenTofu plans before a destroy too, and does not say so.
+
 ## 0.2.0
 
 - `rws_vm` says who logs in: `ssh_public_key`, a key for that VM alone, or `tenant_keys = true`, the tenant's. A new VM

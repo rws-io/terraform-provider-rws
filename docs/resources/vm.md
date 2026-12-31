@@ -33,7 +33,7 @@ output "ssh" {
 - `image` (String) The image it is made from: `debian-13` for the newest one, or a name with its date. Another image makes another VM. A newer image of the same name does not.
 - `cores` (Number) How many cores. Changed in place, with a restart.
 - `memory` (String) Its memory, in `M` or `G`, such as `512M` or `2G`. Changed in place, with a restart.
-- `disk` (String) Its disk, in `G` or `T`, such as `20G`. It grows in place and keeps its data. A smaller one is refused at plan time.
+- `disk` (String) Its disk, in `G` or `T`, such as `20G`. It grows in place and keeps its data. A smaller one is refused: the plan warns, and the apply changes nothing at that VM. A VM that is made anew may have a smaller one.
 
 ### Optional
 

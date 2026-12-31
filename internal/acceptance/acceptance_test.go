@@ -284,7 +284,11 @@ output "found" { value = "${data.rws_images.all.images[1].latest} ${data.rws_ten
 	// a smaller disk, at plan time; not for a VM that is made anew
 	shrunk := strings.Replace(big, "20G", "10G", 1)
 	p.write(vm("demo", shrunk))
-	p.fails("A disk does not shrink", "plan")
+	p.plans("A disk does not shrink")
+	p.fails("Nothing was changed at this VM", "apply", "-auto-approve")
+	if is = p.fake.Get("demo"); is.Made != 1 || is.Disk != "20G" {
+		t.Fatalf("%+v", is)
+	}
 	p.write(vm("demo2", shrunk))
 	p.plans("1 to add, 0 to change, 1 to destroy")
 
@@ -303,6 +307,41 @@ output "found" { value = "${data.rws_images.all.images[1].latest} ${data.rws_ten
 
 	p.write("")
 	p.apply()
+	if p.fake.Get("demo") != nil {
+		t.Fatal("still there")
+	}
+}
+
+// What the files say of a VM never stands in the way of its end.
+func TestDestroyWhateverTheFilesSay(t *testing.T) {
+	smaller := strings.Replace(small, "10G", "5G", 1)
+	p := newPlace(t)
+	p.write(vm("demo", small))
+	p.apply()
+	p.write(vm("demo", smaller))
+	p.ok("destroy", "-auto-approve")
+	if p.fake.Get("demo") != nil {
+		t.Fatal("still there")
+	}
+	// one that is made anew may be smaller, whatever makes it so
+	p.write(vm("demo", small))
+	p.apply()
+	p.write(vm("demo", smaller))
+	p.ok("apply", "-auto-approve", "-replace=rws_vm.demo")
+	p.empty()
+	p.write(vm("demo", strings.Replace(smaller, "5G", "4G", 1)))
+	p.ok("taint", "rws_vm.demo")
+	p.apply()
+	p.empty()
+	if v := p.fake.Get("demo"); v.Made != 4 || v.Disk != "4G" {
+		t.Fatalf("%+v", v)
+	}
+	// a VM that could not be made again is not destroyed first: the plan refuses, and says how to destroy it
+	p.write(vm("demo", bare))
+	p.fails("tofu destroy -refresh=false", "plan", "-replace=rws_vm.demo")
+	p.write(vm("other", bare))
+	p.fails("tofu destroy -refresh=false", "destroy", "-auto-approve")
+	p.ok("destroy", "-auto-approve", "-refresh=false")
 	if p.fake.Get("demo") != nil {
 		t.Fatal("still there")
 	}
