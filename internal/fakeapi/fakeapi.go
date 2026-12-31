@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -38,7 +39,29 @@ type VM struct {
 	// who logs in, which a Silent server does not say
 	SSHKey     string `json:"-"`
 	TenantKeys bool   `json:"-"`
+	// its public address and groups, which a site without them does not say
+	WantsDynamic bool     `json:"-"`
+	Dynamic      string   `json:"-"` // the address it has; empty: none
+	Groups       []string `json:"-"`
 }
+
+// Address is a static public address.
+type Address struct{ Name, Address, VM string }
+
+// Rule is one of a security group.
+type Rule struct {
+	Protocol string  `json:"protocol"`
+	Port     *string `json:"port"`
+	From     string  `json:"from"`
+}
+
+// What a site can be like, as to public addresses and security groups.
+const (
+	SiteHasThem = iota
+	SiteHasNone // ctm knows them, and the site has none
+	OldCTM      // the API knows them, and its ctm does not: a VM's fields are null
+	OldAPI      // an API of before them
+)
 
 // said is a VM as it is answered: a copy, since it is written out after the lock.
 func (s *Server) said(v *VM) any {
@@ -54,7 +77,27 @@ func (s *Server) said(v *VM) any {
 		key := v.SSHKey
 		a.SSHPublicKey = &key
 	}
-	return a
+	if s.Site == OldAPI {
+		return a
+	}
+	var b struct{ Address, Kind, Name *string }
+	groups, wants, open := any(nil), any(nil), any(nil)
+	if s.Site != OldCTM {
+		groups, wants, open = append([]string{}, v.Groups...), v.WantsDynamic, s.open(v)
+	}
+	if on := s.static(v.Name); on != nil {
+		static, address, name := "static", on.Address, on.Name
+		b.Address, b.Kind, b.Name = &address, &static, &name
+	} else if v.Dynamic != "" {
+		dynamic, address := "dynamic", v.Dynamic
+		b.Address, b.Kind = &address, &dynamic
+	}
+	all := map[string]any{}
+	text, _ := json.Marshal(a)
+	_ = json.Unmarshal(text, &all)
+	all["public_address"], all["public_address_kind"], all["public_address_name"] = b.Address, b.Kind, b.Name
+	all["dynamic_address"], all["security_groups"], all["open"] = wants, groups, open
+	return all
 }
 
 // Error is the body of a refusal.
@@ -66,14 +109,18 @@ type Error struct {
 
 type change struct {
 	ID         string     `json:"id"`
-	VM         string     `json:"vm"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	VM         *string    `json:"vm"`
 	Action     string     `json:"action"`
 	State      string     `json:"state"`
 	Error      *Error     `json:"error"`
+	Answers    *bool      `json:"answers"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at"`
 	apply      func()
 	undo       func()
+	quiet      bool // whether the VM answers is not looked at
 }
 
 // Request is one that came.
@@ -105,16 +152,26 @@ type Server struct {
 	FailKeeps  bool   // and its VM stays
 	NoKeys     bool   // ssh_public_key is unsupported
 	Silent     bool   // an API from before tenant_keys: every VM has them, and none says who logs in
+	Site       int    // SiteHasThem, or another
+	NoAnswer   bool   // a VM does not answer in time
+	NoLeg      bool   // the tenant's network is new: an address is taken, and a VM has none yet
+	MaxStatic  int    // the tenant's quota of static addresses
+	FreeStatic int    // what the site has left
+	FreeMoving int    // and of dynamic ones
+	Addresses  map[string]*Address
+	Groups     map[string][]Rule
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change
 	replies    map[string][2]string // idempotency key: body, change
 	made, last int
+	lent       int // counts public addresses up: none is given twice
 }
 
 // New is a server without VMs.
 func New() *Server {
-	return &Server{VMs: map[string]*VM{}, MaxVMs: 5, changes: map[string]*change{}, replies: map[string][2]string{}}
+	return &Server{VMs: map[string]*VM{}, MaxVMs: 5, MaxStatic: 2, FreeStatic: 8, FreeMoving: 8,
+		Addresses: map[string]*Address{}, Groups: map[string][]Rule{}, changes: map[string]*change{}, replies: map[string][2]string{}}
 }
 
 // Fail adds faults, used up one by one in their order.
@@ -158,7 +215,7 @@ func (s *Server) Get(name string) *VM {
 func (s *Server) Remove(name string) {
 	s.Lock()
 	defer s.Unlock()
-	delete(s.VMs, name)
+	s.gone(name)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -225,9 +282,18 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 	what, name, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	switch {
 	case r.Method == "GET" && path == "/tenant":
-		return 200, map[string]any{"tenant": "acme", "site": "lab", "status": "ready",
-			"quota":   []map[string]any{{"name": "instances", "used": len(s.VMs), "limit": s.MaxVMs}, {"name": "memory", "used": "1G", "limit": "8G"}},
+		quota := []map[string]any{{"name": "instances", "used": len(s.VMs), "limit": s.MaxVMs}, {"name": "memory", "used": "1G", "limit": "8G"}}
+		t := map[string]any{"tenant": "acme", "site": "lab", "status": "ready",
 			"network": map[string]any{"cidr": "10.0.0.0/24", "gateway": "10.0.0.1"}}
+		switch s.Site {
+		case SiteHasThem:
+			quota = append(quota, map[string]any{"name": "public_addresses", "used": len(s.Addresses), "limit": s.MaxStatic})
+			t["features"] = []string{"public_addresses", "security_groups"}
+		case SiteHasNone, OldCTM:
+			t["features"] = []string{}
+		}
+		t["quota"] = quota
+		return 200, t
 	case r.Method == "GET" && path == "/images":
 		return 200, map[string]any{"images": []map[string]any{
 			{"name": "debian-13-20261101", "latest": nil}, {"name": "debian-13-20261217", "latest": "debian-13"}}}
@@ -241,6 +307,10 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		if c := s.changes[name]; c != nil {
 			copied := *c
 			return 200, copied
+		}
+	case what == "public_addresses" || what == "security_groups":
+		if s.Site != OldAPI {
+			return s.public(r, what, name, body)
 		}
 	case r.Method == "POST" && path == "/vms":
 		return s.create(r.Header.Get("Idempotency-Key"), body)
@@ -257,7 +327,7 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 			}
 			was := v.Status
 			v.Status = "removing"
-			return 202, s.start("remove", name, func() { delete(s.VMs, name) }, func() { v.Status = was })
+			return 202, s.start("vm", "remove", name, name, func() { s.gone(name) }, func() { v.Status = was })
 		}
 	}
 	return 404, refuse("not_found", "nothing here by that name", "")
@@ -275,6 +345,7 @@ func (s *Server) create(key string, body []byte) (int, any) {
 		Cores                     int64
 		SSHPublicKey              *string `json:"ssh_public_key"`
 		TenantKeys                bool    `json:"tenant_keys"`
+		publicFields
 	}
 	if json.Unmarshal(body, &in) != nil {
 		return 422, refuse("invalid", "not JSON", "")
@@ -300,6 +371,10 @@ func (s *Server) create(key string, body []byte) (int, any) {
 		return 422, refuse("invalid", "nobody could log in", "ssh_public_key")
 	case s.NoKeys && in.SSHPublicKey != nil:
 		return 422, refuse("unsupported", "this ctm cannot give one VM a key", "ssh_public_key")
+	case !s.publicOK(in.publicFields):
+		return s.publicRefusal(in.publicFields)
+	case s.Site == SiteHasThem && (in.DynamicAddress == nil || *in.DynamicAddress) && s.FreeMoving == 0:
+		return 409, refuse("exhausted", "no dynamic address is free", "dynamic_address")
 	case len(s.VMs) >= s.MaxVMs:
 		return 422, refuse("over_quota", fmt.Sprintf("the quota is %d instances", s.MaxVMs), "")
 	}
@@ -310,15 +385,20 @@ func (s *Server) create(key string, body []byte) (int, any) {
 	if in.SSHPublicKey != nil {
 		v.SSHKey = *in.SSHPublicKey
 	}
+	v.WantsDynamic = s.Site == SiteHasThem && (in.DynamicAddress == nil || *in.DynamicAddress)
+	if in.SecurityGroups != nil {
+		v.Groups = set(*in.SecurityGroups)
+	}
 	if s.Dated && in.Image == "debian-13" {
 		v.Image = "debian-13-20261217"
 	}
 	s.VMs[in.Name] = v
-	c := s.start("create", in.Name, func() {
+	c := s.start("vm", "create", in.Name, in.Name, func() {
 		v.Status, v.Address, v.User, v.Node = "running", &address, &user, &node
+		s.dynamic(v)
 	}, func() {
 		if s.VMs[in.Name] == v {
-			delete(s.VMs, in.Name)
+			s.gone(in.Name)
 		}
 	})
 	if key != "" {
@@ -331,6 +411,7 @@ func (s *Server) update(v *VM, body []byte) (int, any) {
 	var in struct {
 		Cores               *int64
 		Memory, Disk, Power *string
+		publicFields
 	}
 	if json.Unmarshal(body, &in) != nil {
 		return 422, refuse("invalid", "not JSON", "")
@@ -351,13 +432,28 @@ func (s *Server) update(v *VM, body []byte) (int, any) {
 	if in.Power != nil {
 		next.Power, next.Status = *in.Power, *in.Power
 	}
+	if !s.publicOK(in.publicFields) {
+		return s.publicRefusal(in.publicFields)
+	}
+	if in.DynamicAddress != nil {
+		next.WantsDynamic = *in.DynamicAddress
+	}
+	if in.SecurityGroups != nil {
+		next.Groups = set(*in.SecurityGroups)
+	}
 	if s.busy() {
 		return 409, refuse("busy", "ctm is at work on this tenant", "")
 	}
-	if next == *v {
+	if len(next.Groups) == 0 && len(v.Groups) == 0 {
+		next.Groups = v.Groups
+	}
+	if reflect.DeepEqual(next, *v) {
 		return 200, s.said(v)
 	}
-	return 202, s.start("update", v.Name, func() { *v = next }, func() {})
+	c := s.start("vm", "update", v.Name, v.Name, func() { *v = next; s.dynamic(v) }, func() {})
+	s.changes[c.ID].quiet = next.Cores == v.Cores && next.Memory == v.Memory && next.Disk == v.Disk &&
+		(next.Power == v.Power || next.Power != "running")
+	return 202, c
 }
 
 func (s *Server) busy() bool {
@@ -370,9 +466,12 @@ func (s *Server) busy() bool {
 }
 
 // start answers a copy of a change that ends by itself.
-func (s *Server) start(action, vm string, apply, undo func()) change {
+func (s *Server) start(kind, action, name, vm string, apply, undo func()) change {
 	s.last++
-	c := &change{ID: fmt.Sprint("c", s.last), VM: vm, Action: action, State: "running", CreatedAt: time.Now(), apply: apply, undo: undo}
+	c := &change{ID: fmt.Sprint("c", s.last), Kind: kind, Name: name, Action: action, State: "running", CreatedAt: time.Now(), apply: apply, undo: undo}
+	if vm != "" {
+		c.VM = &vm
+	}
 	s.changes[c.ID] = c
 	copied := *c
 	fail, keeps := s.FailNext, s.FailKeeps
@@ -382,12 +481,21 @@ func (s *Server) start(action, vm string, apply, undo func()) change {
 		defer s.Unlock()
 		now := time.Now()
 		c.FinishedAt = &now
+		if fail != nil && fail.Code == "unconfirmed" { // done and kept
+			c.State, c.Error = "failed", fail
+			c.apply()
+			return
+		}
 		if fail != nil {
 			c.State, c.Error = "failed", fail
 			if !keeps {
 				c.undo()
 			}
 			return
+		}
+		if kind == "vm" && action != "remove" && !c.quiet && s.Site == SiteHasThem {
+			answers := !s.NoAnswer
+			c.Answers = &answers
 		}
 		c.State = "done"
 		c.apply()

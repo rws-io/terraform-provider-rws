@@ -334,3 +334,77 @@ func TestWhoLogsIn(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicAddressesAndGroups(t *testing.T) {
+	f, c := start(t)
+	create(t, c, "demo")
+	done := func(ch *Change, err error) {
+		t.Helper()
+		if err != nil || ch == nil {
+			t.Fatal(ch, err)
+		}
+		if err := c.Wait(t.Context(), ch); err != nil || ch.State != StateDone {
+			t.Fatal(ch, err)
+		}
+	}
+	// lost on the way, it is asked for once
+	f.Fail(fakeapi.Fault{Method: "POST", DropAfter: true})
+	done(c.CreatePublicAddress(t.Context(), "www", "k1"))
+	done(c.AttachPublicAddress(t.Context(), "www", "demo"))
+	if ch, err := c.AttachPublicAddress(t.Context(), "www", "demo"); ch != nil || err != nil {
+		t.Fatal("it is so already:", ch, err)
+	}
+	if ch, err := c.DetachPublicAddress(t.Context(), "www", "other"); ch != nil || err != nil || f.On("www") != "demo" {
+		t.Fatal("it is on another:", ch, err)
+	}
+	a, err := c.PublicAddress(t.Context(), "www")
+	if err != nil || *a.VM != "demo" || a.Status != "attached" || a.Address == "" {
+		t.Fatal(a, err)
+	}
+	done(c.DetachPublicAddress(t.Context(), "www", "demo"))
+	all, pools, err := c.PublicAddresses(t.Context())
+	if err != nil || len(all) != 1 || all[0].VM != nil || len(pools) != 2 || pools[1].Free != 7 {
+		t.Fatal(all, pools, err)
+	}
+
+	port := "443"
+	done(c.CreateSecurityGroup(t.Context(), "web", []Rule{{"tcp", &port, "0.0.0.0/0"}, {"icmp", nil, "0.0.0.0/0"}}, "k2"))
+	done(c.UpdateVM(t.Context(), "demo", VMPatch{SecurityGroups: &[]string{"web"}}))
+	if ch, err := c.UpdateSecurityGroup(t.Context(), "web", []Rule{{"icmp", nil, "0.0.0.0/0"}, {"tcp", &port, "0.0.0.0/0"}}); ch != nil || err != nil {
+		t.Fatal("rules are a set:", ch, err)
+	}
+	g, err := c.SecurityGroup(t.Context(), "web")
+	if err != nil || len(g.Rules) != 2 || len(g.VMs) != 1 {
+		t.Fatal(g, err)
+	}
+	done(c.UpdateVM(t.Context(), "demo", VMPatch{SecurityGroups: &[]string{}}))
+	if v := f.Get("demo"); len(v.Groups) != 0 {
+		t.Fatal("an empty list is said:", v.Groups)
+	}
+	done(c.DeleteSecurityGroup(t.Context(), "web"))
+	done(c.DeletePublicAddress(t.Context(), "www"))
+	if _, err := c.DeletePublicAddress(t.Context(), "www"); !HasCode(err, CodeNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestHasFeature(t *testing.T) {
+	f, c := start(t)
+	f.Fail(fakeapi.Fault{Status: 401, Code: CodeUnauthorized})
+	if _, err := c.HasFeature(t.Context(), FeaturePublicAddresses); err == nil {
+		t.Fatal("it was not read")
+	}
+	for range 2 {
+		if ok, err := c.HasFeature(t.Context(), FeaturePublicAddresses); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	if n := f.Count("GET", "/tenant"); n != 2 {
+		t.Fatal("asked", n, "times")
+	}
+	f, c = start(t)
+	f.Site = fakeapi.OldAPI
+	if ok, err := c.HasFeature(t.Context(), FeatureSecurityGroups); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+}

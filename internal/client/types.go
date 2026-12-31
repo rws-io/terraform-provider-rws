@@ -21,6 +21,12 @@ type VM struct {
 	// whether the tenant's keys log in to it; nil from an API that does not say
 	TenantKeys   *bool  `json:"tenant_keys"`
 	SSHPublicKey OwnKey `json:"ssh_public_key"`
+	// All of these are nil at a site without public addresses, and from an API that does not know them.
+	PublicAddress     *string   `json:"public_address"`      // a dynamic one may change by itself
+	PublicAddressKind *string   `json:"public_address_kind"` // dynamic, static
+	PublicAddressName *string   `json:"public_address_name"` // the static one's
+	DynamicAddress    *bool     `json:"dynamic_address"`     // asked for: one whenever it runs without a static one
+	SecurityGroups    *[]string `json:"security_groups"`
 }
 
 // OwnKey is a VM's own public ssh key. An API that says it has none differs from one that does not say.
@@ -44,6 +50,9 @@ type NewVM struct {
 	Disk         string `json:"disk"`
 	SSHPublicKey string `json:"ssh_public_key,omitempty"`
 	TenantKeys   bool   `json:"tenant_keys,omitempty"`
+	// nil: not given
+	DynamicAddress *bool     `json:"dynamic_address,omitempty"`
+	SecurityGroups *[]string `json:"security_groups,omitempty"`
 }
 
 // VMPatch is what to change of a VM; what is empty stays.
@@ -52,7 +61,45 @@ type VMPatch struct {
 	Memory string `json:"memory,omitempty"`
 	Disk   string `json:"disk,omitempty"`
 	Power  string `json:"power,omitempty"`
+	// nil stays; an empty list takes all groups off
+	DynamicAddress *bool     `json:"dynamic_address,omitempty"`
+	SecurityGroups *[]string `json:"security_groups,omitempty"`
 }
+
+// PublicAddress is a static one, the tenant's until it gives it back.
+type PublicAddress struct {
+	Name    string  `json:"name"`
+	Address string  `json:"address"`
+	VM      *string `json:"vm"`
+	Status  string  `json:"status"` // attached, detached, pending
+}
+
+// Pool is what a site has of public addresses.
+type Pool struct {
+	Name  string `json:"name"` // dynamic and static, or any
+	Total int64  `json:"total"`
+	Free  int64  `json:"free"`
+}
+
+// Rule lets something in.
+type Rule struct {
+	Protocol string  `json:"protocol"` // tcp, udp, icmp
+	Port     *string `json:"port"`     // one or a range; nil for icmp
+	From     string  `json:"from"`     // an IPv4 network
+}
+
+// SecurityGroup is a name and rules, which are a set.
+type SecurityGroup struct {
+	Name  string   `json:"name"`
+	Rules []Rule   `json:"rules"`
+	VMs   []string `json:"vms"`
+}
+
+// The features a site may have.
+const (
+	FeaturePublicAddresses = "public_addresses"
+	FeatureSecurityGroups  = "security_groups"
+)
 
 // The states of a change.
 const (
@@ -80,6 +127,8 @@ type Change struct {
 	Action string `json:"action"`
 	State  string `json:"state"`
 	Error  *Error `json:"error"`
+	// whether a VM that was made, resized or started answered by the end; nil when that was not looked at
+	Answers *bool `json:"answers"`
 }
 
 // Image is one a VM can be made from.
@@ -129,4 +178,6 @@ type Tenant struct {
 	Status  *string  `json:"status"`
 	Quota   []Quota  `json:"quota"`
 	Network *Network `json:"network"`
+	// nil from an API that does not say
+	Features []string `json:"features"`
 }

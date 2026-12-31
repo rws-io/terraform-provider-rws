@@ -15,8 +15,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -47,6 +49,9 @@ type Client struct {
 	first, most   time.Duration // the wait before asking again: it doubles from first to most
 	tries         int           // for what may be over soon; busy is asked until the context ends
 	readT, writeT time.Duration // for one request
+
+	featuresLock sync.Mutex
+	features     []string // nil until they were asked for
 }
 
 // Option changes how a client waits.
@@ -128,6 +133,20 @@ func (c *Client) Tenant(ctx context.Context) (*Tenant, error) {
 	return &t, err
 }
 
+// HasFeature says whether the site has a feature. It asks the API once.
+func (c *Client) HasFeature(ctx context.Context, name string) (bool, error) {
+	c.featuresLock.Lock()
+	defer c.featuresLock.Unlock()
+	if c.features == nil {
+		t, err := c.Tenant(ctx)
+		if err != nil {
+			return false, err
+		}
+		c.features = append([]string{}, t.Features...)
+	}
+	return slices.Contains(c.features, name), nil
+}
+
 // Images are those a VM can be made from.
 func (c *Client) Images(ctx context.Context) ([]Image, error) {
 	var a struct {
@@ -163,19 +182,86 @@ func (c *Client) CreateVM(ctx context.Context, vm NewVM, idempotencyKey string) 
 
 // UpdateVM changes a VM; no change is answered when it is so already.
 func (c *Client) UpdateVM(ctx context.Context, name string, p VMPatch) (*Change, error) {
-	var ch Change
-	var vm VM
-	status, err := c.do(ctx, http.MethodPatch, vmPath(name), "", p,
-		map[int]any{http.StatusAccepted: &ch, http.StatusOK: &vm})
-	if err != nil || status == http.StatusOK {
-		return nil, err
-	}
-	return checked(&ch)
+	return c.patch(ctx, vmPath(name), p)
 }
 
 // DeleteVM removes a VM.
 func (c *Client) DeleteVM(ctx context.Context, name string) (*Change, error) {
 	return c.change(ctx, http.MethodDelete, vmPath(name), "", nil)
+}
+
+// PublicAddresses are the tenant's static ones, and what the site has.
+func (c *Client) PublicAddresses(ctx context.Context) ([]PublicAddress, []Pool, error) {
+	var a struct {
+		PublicAddresses []PublicAddress `json:"public_addresses"`
+		Pools           []Pool          `json:"pools"`
+	}
+	_, err := c.do(ctx, http.MethodGet, "/public_addresses", "", nil, only(http.StatusOK, &a))
+	return a.PublicAddresses, a.Pools, err
+}
+
+// PublicAddress is one static address by its name.
+func (c *Client) PublicAddress(ctx context.Context, name string) (*PublicAddress, error) {
+	var a PublicAddress
+	_, err := c.do(ctx, http.MethodGet, addressPath(name), "", nil, only(http.StatusOK, &a))
+	if err == nil && a.Name != name {
+		return nil, fmt.Errorf("the API answered the public address %q when asked for %q", a.Name, name)
+	}
+	return &a, err
+}
+
+// CreatePublicAddress takes a static address.
+func (c *Client) CreatePublicAddress(ctx context.Context, name, idempotencyKey string) (*Change, error) {
+	return c.change(ctx, http.MethodPost, "/public_addresses", idempotencyKey, map[string]string{"name": name})
+}
+
+// AttachPublicAddress puts an address on a VM, also when it is on another; no change is answered when it is so already.
+func (c *Client) AttachPublicAddress(ctx context.Context, name, vm string) (*Change, error) {
+	return c.patch(ctx, addressPath(name), map[string]any{"vm": vm})
+}
+
+// DetachPublicAddress takes an address off a VM, if it is still on that one.
+func (c *Client) DetachPublicAddress(ctx context.Context, name, from string) (*Change, error) {
+	return c.patch(ctx, addressPath(name), map[string]any{"vm": nil, "from": from})
+}
+
+// DeletePublicAddress gives an address back.
+func (c *Client) DeletePublicAddress(ctx context.Context, name string) (*Change, error) {
+	return c.change(ctx, http.MethodDelete, addressPath(name), "", nil)
+}
+
+// SecurityGroups are the tenant's, all of them.
+func (c *Client) SecurityGroups(ctx context.Context) ([]SecurityGroup, error) {
+	var a struct {
+		SecurityGroups []SecurityGroup `json:"security_groups"`
+	}
+	_, err := c.do(ctx, http.MethodGet, "/security_groups", "", nil, only(http.StatusOK, &a))
+	return a.SecurityGroups, err
+}
+
+// SecurityGroup is one group by its name.
+func (c *Client) SecurityGroup(ctx context.Context, name string) (*SecurityGroup, error) {
+	var g SecurityGroup
+	_, err := c.do(ctx, http.MethodGet, groupPath(name), "", nil, only(http.StatusOK, &g))
+	if err == nil && g.Name != name {
+		return nil, fmt.Errorf("the API answered the security group %q when asked for %q", g.Name, name)
+	}
+	return &g, err
+}
+
+// CreateSecurityGroup makes a group. The rules are never nil.
+func (c *Client) CreateSecurityGroup(ctx context.Context, name string, rules []Rule, idempotencyKey string) (*Change, error) {
+	return c.change(ctx, http.MethodPost, "/security_groups", idempotencyKey, map[string]any{"name": name, "rules": rules})
+}
+
+// UpdateSecurityGroup gives a group these rules and no other; no change is answered when it has them already.
+func (c *Client) UpdateSecurityGroup(ctx context.Context, name string, rules []Rule) (*Change, error) {
+	return c.patch(ctx, groupPath(name), map[string]any{"rules": rules})
+}
+
+// DeleteSecurityGroup takes a group off its VMs and removes it.
+func (c *Client) DeleteSecurityGroup(ctx context.Context, name string) (*Change, error) {
+	return c.change(ctx, http.MethodDelete, groupPath(name), "", nil)
 }
 
 // Change is one change by its id.
@@ -187,8 +273,8 @@ func (c *Client) Change(ctx context.Context, id ID) (*Change, error) {
 	return checked(&ch)
 }
 
-// Wait follows a change until it is done, it failed (a ChangeError) or the context ends. The API being away
-// for a while does not end it: the change goes on without us.
+// Wait follows a change until it is done, it failed (a ChangeError) or the context ends, and leaves in ch how it
+// was last seen. The API being away for a while does not end it: the change goes on without us.
 func (c *Client) Wait(ctx context.Context, ch *Change) error {
 	var last error
 	for {
@@ -214,7 +300,7 @@ func (c *Client) Wait(ctx context.Context, ch *Change) error {
 		next, err := c.Change(ctx, ch.ID)
 		switch {
 		case err == nil:
-			ch, last = next, nil
+			*ch, last = *next, nil
 		case ctx.Err() != nil:
 			return stopped(ctx, last)
 		case passing(err):
@@ -233,6 +319,18 @@ func (c *Client) change(ctx context.Context, method, path, key string, body any)
 	return checked(&ch)
 }
 
+// patch says how a thing is to be. No change is answered when it is so already.
+func (c *Client) patch(ctx context.Context, path string, body any) (*Change, error) {
+	var ch Change
+	var thing json.RawMessage
+	status, err := c.do(ctx, http.MethodPatch, path, "", body,
+		map[int]any{http.StatusAccepted: &ch, http.StatusOK: &thing})
+	if err != nil || status == http.StatusOK {
+		return nil, err
+	}
+	return checked(&ch)
+}
+
 func checked(ch *Change) (*Change, error) {
 	if ch.ID == "" {
 		return nil, errors.New("the API answered a change without an id")
@@ -242,10 +340,14 @@ func checked(ch *Change) (*Change, error) {
 
 func vmPath(name string) string { return "/vms/" + url.PathEscape(name) }
 
+func addressPath(name string) string { return "/public_addresses/" + url.PathEscape(name) }
+
+func groupPath(name string) string { return "/security_groups/" + url.PathEscape(name) }
+
 func only(status int, into any) map[int]any { return map[int]any{status: into} }
 
 // do sends a request until it has an answer that asking again would not change. Each request here is safe to
-// repeat: a PATCH says how the VM is to be, a second DELETE finds nothing, a POST has its key.
+// repeat: a PATCH says how a thing is to be, a second DELETE finds nothing, a POST has its key.
 func (c *Client) do(ctx context.Context, method, path, key string, body any, answers map[int]any) (int, error) {
 	var sent []byte
 	if body != nil {
