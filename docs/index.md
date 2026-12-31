@@ -1,12 +1,12 @@
 ---
 page_title: "RWS Provider"
 description: |-
-  Virtual machines at RWS, for the one tenant and site that the access key is of.
+  Virtual machines at RWS, their public addresses and security groups, for the one tenant and site that the access key is of.
 ---
 
 # RWS Provider
 
-Virtual machines at RWS, for the one tenant and site that the access key is of.
+Virtual machines at RWS, their public addresses and security groups, for the one tenant and site that the access key is of.
 
 An access key is made on the tenant's page of the RWS console. Its secret is shown once.
 
@@ -17,7 +17,7 @@ terraform {
   required_providers {
     rws = {
       source  = "rws-io/rws"
-      version = "~> 0.2"
+      version = "~> 0.3"
     }
   }
 }
@@ -44,10 +44,15 @@ The endpoint must be `https`. Plain `http` is allowed only to this machine (`loc
 a tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48` and `*.ts.net` names), which encrypts by itself. A name is held to
 the same addresses when it is looked up. Redirects are not followed.
 
+## Sites without public addresses
+
+`rws_public_address`, `rws_security_group` and what goes with them at a VM need a site that has them. At another one the
+plan warns, and the apply refuses them; everything else works. [`rws_tenant`](data-sources/tenant.md) lists what a site has, in `features`.
+
 ## Several VMs at once
 
-RWS does one change of a tenant at a time, so the provider asks for them in turn. The time in `timeouts` counts from a
-VM's own turn.
+RWS does one change of a tenant at a time, so the provider asks for them in turn, and for addresses and groups too.
+The time in `timeouts` counts from a VM's own turn.
 
 ## Another tenant's key
 

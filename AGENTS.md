@@ -3,14 +3,20 @@
 The OpenTofu provider for RWS. README.md says how it is built, installed and tested; docs/ is what users read.
 
 - **It speaks to the RWS API alone** (`/api/v1` of the console), never to ctm. The contract is in the item rws-siy7 of
-  RWS's document store. `internal/fakeapi` answers it for tests: change it only when the contract changes.
+  RWS's document store, and in the console's docs/api.md. `internal/fakeapi` answers it for tests:
+  change it only when the contract changes.
 - **`internal/client`** is the API: retries, turns, the endpoint's rules. **`internal/provider`** is what OpenTofu sees.
 - **The secret key** is in no log, error or state. Never log a header or a body. Redirects are not followed.
-- **A VM is gone only when the API says `not_found`.** Any other 404 is an error: forgetting a VM makes a second one.
+- **A thing is gone only when the API says `not_found`.** Any other 404 is an error: forgetting a VM makes a second one.
 - **Replacing a VM loses its data.** A way to write the same thing differently must never do it.
 - **Who logs in** (`ssh_public_key`, `tenant_keys`) is fixed as a VM is made. Left out, or not known (a state of 0.1.0,
   an API that does not say), it never replaces a VM; `wayIn` refuses a new one without either.
 - **A second plan is always empty.** `sameSettings` in `vm_resource.go` keeps it so. A new attribute goes in there too.
+- **A plan does not refuse what only an apply must not do**: before a destroy OpenTofu plans too, and an error stops it.
+  It warns, and the apply refuses. Only what would destroy a VM and then fail to make it is an error in a plan.
+- **Which VM has an address is said at the VM**, with no resource for the association, so that a VM made anew has it
+  again in the same apply.
+- **An `unconfirmed` change is done and kept**: a warning, never an error, which would have the thing made anew.
 - **An interrupted create is a warning**, so that the VM is not marked to be made anew.
 - **RWS makes a VM known only a while after it accepts it.** The change's id stays in the private state until its end is
   seen (`settle`). A create that ends in `taken` met another's VM: it is never kept in the state, nor removed.

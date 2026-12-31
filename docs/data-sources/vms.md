@@ -39,3 +39,8 @@ output "running" {
   - `node` (String) The machine it runs on.
   - `ssh_public_key` (String) The public ssh key it was made with for itself alone; null when it has none, or the API does not say.
   - `tenant_keys` (Boolean) Whether it was made with the tenant's ssh keys; null when the API does not say.
+  - `public_address` (String) Its public address now; null when it has none.
+  - `public_address_kind` (String) `static` or `dynamic`; null with no public address.
+  - `public_address_name` (String) The name of its static address; null when it has none.
+  - `dynamic_address` (Boolean) Whether it is given a dynamic public address when it has no static one; null when the API does not say.
+  - `security_groups` (List of String) The names of its security groups; null when the API does not say.

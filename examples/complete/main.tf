@@ -2,7 +2,7 @@ terraform {
   required_providers {
     rws = {
       source  = "rws-io/rws"
-      version = "~> 0.2"
+      version = "~> 0.3"
     }
   }
 }
@@ -10,10 +10,27 @@ terraform {
 # RWS_ENDPOINT, RWS_ACCESS_KEY and RWS_SECRET_KEY are in the environment.
 provider "rws" {}
 
-data "rws_tenant" "me" {}
+variable "admin_network" {
+  description = "Where ssh may come from, such as 203.0.113.0/24"
+  type        = string
+}
 
-resource "rws_vm" "demo" {
-  name   = "demo"
+# what may come in from outside; without it, nothing does
+resource "rws_security_group" "web" {
+  name = "web"
+  rules = [
+    { protocol = "tcp", port = "22", from = var.admin_network },
+    { protocol = "tcp", port = "443", from = "0.0.0.0/0" },
+  ]
+}
+
+# an address that stays, whatever happens to the VM
+resource "rws_public_address" "web" {
+  name = "web"
+}
+
+resource "rws_vm" "web" {
+  name   = "web"
   image  = "debian-13"
   cores  = 1
   memory = "2G"
@@ -22,15 +39,10 @@ resource "rws_vm" "demo" {
   # who logs in: this key, and no other
   ssh_public_key = file("~/.ssh/id_ed25519.pub")
 
-  timeouts = {
-    create = "15m"
-  }
+  public_address_name = rws_public_address.web.name
+  security_groups     = [rws_security_group.web.name]
 }
 
 output "ssh" {
-  value = "${rws_vm.demo.user}@${rws_vm.demo.address}"
-}
-
-output "quota" {
-  value = { for q in data.rws_tenant.me.quota : q.name => "${q.used} of ${q.limit}" }
+  value = "ssh ${rws_vm.web.user}@${rws_public_address.web.address}"
 }

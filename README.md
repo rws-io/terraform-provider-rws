@@ -1,10 +1,13 @@
 # terraform-provider-rws
 
-The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, over the RWS API.
+The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, their
+public addresses and security groups, over the RWS API.
 
 - [The provider](docs/index.md)
-- Resource [`rws_vm`](docs/resources/vm.md)
-- Data sources [`rws_vms`](docs/data-sources/vms.md), [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
+- Resources [`rws_vm`](docs/resources/vm.md), [`rws_public_address`](docs/resources/public_address.md) and
+  [`rws_security_group`](docs/resources/security_group.md)
+- Data sources [`rws_vms`](docs/data-sources/vms.md), [`rws_public_addresses`](docs/data-sources/public_addresses.md),
+  [`rws_security_groups`](docs/data-sources/security_groups.md), [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
 
 ## Install
 
@@ -14,7 +17,7 @@ directory of your own, a local mirror, and tell OpenTofu to look there.
 
 Download it, with your version and platform (`darwin` is macOS):
 
-    version=0.2.0 platform=darwin_arm64
+    version=0.3.0 platform=darwin_arm64
     mirror="$HOME/.local/share/tofu/mirror"
 
     mkdir -p "$mirror/registry.opentofu.org/rws-io/rws"
@@ -55,15 +58,35 @@ Make an access key on the tenant's page of the RWS console. Its secret is shown 
       required_providers {
         rws = {
           source  = "rws-io/rws"
-          version = "~> 0.2"
+          version = "~> 0.3"
         }
       }
     }
 
+    # RWS_ENDPOINT, RWS_ACCESS_KEY and RWS_SECRET_KEY are in the environment.
     provider "rws" {}
 
-    resource "rws_vm" "demo" {
-      name   = "demo"
+    variable "admin_network" {
+      description = "Where ssh may come from, such as 203.0.113.0/24"
+      type        = string
+    }
+
+    # what may come in from outside; without it, nothing does
+    resource "rws_security_group" "web" {
+      name = "web"
+      rules = [
+        { protocol = "tcp", port = "22", from = var.admin_network },
+        { protocol = "tcp", port = "443", from = "0.0.0.0/0" },
+      ]
+    }
+
+    # an address that stays, whatever happens to the VM
+    resource "rws_public_address" "web" {
+      name = "web"
+    }
+
+    resource "rws_vm" "web" {
+      name   = "web"
       image  = "debian-13"
       cores  = 1
       memory = "2G"
@@ -71,18 +94,25 @@ Make an access key on the tenant's page of the RWS console. Its secret is shown 
 
       # who logs in: this key, and no other
       ssh_public_key = file("~/.ssh/id_ed25519.pub")
+
+      public_address_name = rws_public_address.web.name
+      security_groups     = [rws_security_group.web.name]
     }
 
     output "ssh" {
-      value = "${rws_vm.demo.user}@${rws_vm.demo.address}"
+      value = "ssh ${rws_vm.web.user}@${rws_public_address.web.address}"
     }
 
 Then:
 
+    export TF_VAR_admin_network=203.0.113.0/24    # where you are
     tofu init
-    tofu apply
+    tofu apply     # ends when the VM answers
     tofu plan      # no changes
     tofu destroy
+
+At a site without public addresses, leave out `rws_public_address`, `rws_security_group` and the two lines that name
+them, and log in at `rws_vm.web.address`, in the tenant's network.
 
 ## Development
 

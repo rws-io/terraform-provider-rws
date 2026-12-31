@@ -2,6 +2,20 @@
 
 ## 0.3.0
 
+Public addresses and security groups, at the sites that have them. The files of 0.2.0 go on working as they are.
+
+- New `rws_public_address`: a static address that is yours until you destroy it. A VM has it with
+  `public_address_name = rws_public_address.web.name`. Move the line to move the address; a VM that is made anew has it
+  again in the same apply.
+- New `rws_security_group`: what may come in, as rules of protocol, port and network. VMs have it with
+  `security_groups = [rws_security_group.web.name]`. A rule is changed in place, without a restart.
+- **A new VM at such a site has a dynamic public address by itself**, and is closed until a security group opens it.
+  `dynamic_address = false` makes it without. A VM there already is as it was.
+- `rws_vm` has `public_address` and `public_address_kind`. A dynamic address that changes is no change to a plan.
+- An apply ends when a new, resized or started VM answers, so that `ssh` works at once. If it does not in two minutes,
+  the apply ends well with a warning. It needs an RWS that looks; with an older one it ends as before.
+- New data sources `rws_public_addresses` and `rws_security_groups`. `rws_tenant` has `features`, what the site has, and
+  `rws_vms` has the addresses and groups of each VM. An output of all of `rws_tenant` or `rws_vms` shows these once.
 - `tofu destroy` is no longer refused when the files give a VM a smaller disk than it has, nor is
   `tofu apply -replace`. A plan now warns of a disk that would shrink in place, and the apply refuses it, before it
   changes anything at that VM: OpenTofu plans before a destroy too, and does not say so.

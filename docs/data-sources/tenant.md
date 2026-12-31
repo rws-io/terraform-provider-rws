@@ -1,12 +1,12 @@
 ---
 page_title: "rws_tenant Data Source - RWS"
 description: |-
-  The tenant that the access key is of, with its quota and network.
+  The tenant that the access key is of, with its quota, its network and what its site has.
 ---
 
 # rws_tenant (Data Source)
 
-The tenant that the access key is of, with its quota and network.
+The tenant that the access key is of, with its quota, its network and what its site has.
 
 ## Example Usage
 
@@ -32,3 +32,9 @@ output "quota" {
 - `network` (Attributes) The tenant's network.
   - `cidr` (String) Its range of addresses.
   - `gateway` (String) The address of its router.
+- `features` (List of String) What the site has: `public_addresses`, `security_groups`. Empty when it has neither.
+
+## The quota beside a change
+
+It is read before an apply changes anything. An output of it is therefore one apply behind: after a VM or an address is
+made, the next plan shows the output's new value, and no change to anything else.
