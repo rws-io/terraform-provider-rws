@@ -30,6 +30,21 @@ type listedVM struct {
 
 	SSHPublicKey types.String `tfsdk:"ssh_public_key"`
 	TenantKeys   types.Bool   `tfsdk:"tenant_keys"`
+
+	PublicAddress     types.String   `tfsdk:"public_address"`
+	PublicAddressKind types.String   `tfsdk:"public_address_kind"`
+	PublicAddressName types.String   `tfsdk:"public_address_name"`
+	DynamicAddress    types.Bool     `tfsdk:"dynamic_address"`
+	SecurityGroups    []types.String `tfsdk:"security_groups"`
+}
+
+// texts is never nil: a list that is null cannot be asked for its length.
+func texts(all []string) []types.String {
+	l := make([]types.String, 0, len(all))
+	for _, s := range all {
+		l = append(l, types.StringValue(s))
+	}
+	return l
 }
 
 func (d *vmsDataSource) Metadata(_ context.Context, _ datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -61,6 +76,14 @@ func (d *vmsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, re
 					"ssh_public_key": text("The public ssh key it was made with for itself alone; null when it has none, or the API does not say."),
 					"tenant_keys": schema.BoolAttribute{Computed: true,
 						MarkdownDescription: "Whether it was made with the tenant's ssh keys; null when the API does not say."},
+
+					"public_address":      text("Its public address now; null when it has none."),
+					"public_address_kind": text("`static` or `dynamic`; null with no public address."),
+					"public_address_name": text("The name of its static address; null when it has none."),
+					"dynamic_address": schema.BoolAttribute{Computed: true,
+						MarkdownDescription: "Whether it is given a dynamic public address when it has no static one; null when the API does not say."},
+					"security_groups": schema.ListAttribute{Computed: true, ElementType: types.StringType,
+						MarkdownDescription: "The names of its security groups; null when the API does not say."},
 				}},
 			},
 		},
@@ -85,7 +108,12 @@ func (d *vmsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp
 			Name: types.StringValue(v.Name), Status: types.StringValue(v.Status), Power: types.StringValue(v.Power),
 			Image: types.StringValue(v.Image), Cores: types.Int64Value(v.Cores), Memory: types.StringValue(v.Memory), Disk: types.StringValue(v.Disk),
 			Address: types.StringPointerValue(v.Address), User: types.StringPointerValue(v.User), Node: types.StringPointerValue(v.Node),
-			TenantKeys: types.BoolPointerValue(v.TenantKeys),
+			TenantKeys:    types.BoolPointerValue(v.TenantKeys),
+			PublicAddress: types.StringPointerValue(v.PublicAddress), PublicAddressKind: types.StringPointerValue(v.PublicAddressKind),
+			PublicAddressName: types.StringPointerValue(v.PublicAddressName), DynamicAddress: types.BoolPointerValue(v.DynamicAddress),
+		}
+		if v.SecurityGroups != nil {
+			l.SecurityGroups = texts(*v.SecurityGroups)
 		}
 		if v.SSHPublicKey.Text != "" {
 			l.SSHPublicKey = types.StringValue(v.SSHPublicKey.Text)

@@ -14,14 +14,17 @@ import (
 var advice = map[string]string{
 	client.CodeUnauthorized: "The access key is wrong, or it was revoked. Nothing was read or changed.",
 	client.CodeBusy:         "Another change of this tenant is still at work. Apply again later, or give it longer in timeouts.",
-	client.CodeOtherChanges: "The tenant has other changes waiting beside this VM's. Nothing was applied. " +
+	client.CodeOtherChanges: "The tenant has other changes waiting beside this one. Nothing was applied. " +
 		"Have them applied or taken back in the RWS console, then apply again.",
 	client.CodeOverQuota:   "The data source rws_tenant shows the quota and what is used of it.",
 	client.CodeUnsupported: "This RWS cannot do that yet.",
+	client.CodeExhausted: "The site has none left, whatever your quota says. A VM can do without a dynamic one: write " +
+		"dynamic_address = false.",
 	client.CodeUnreachable: "The API is up, but what does its work does not answer. Try again later.",
 }
 
-var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "tenant_keys", "power"}
+var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "tenant_keys", "power",
+	"dynamic_address", "security_groups", "rules"}
 
 // say adds an error of the API, at the attribute it names.
 func say(diags *diag.Diagnostics, summary string, err error) {

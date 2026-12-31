@@ -39,7 +39,7 @@ func (p *rwsProvider) Metadata(_ context.Context, _ provider.MetadataRequest, re
 
 func (p *rwsProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Virtual machines at RWS, for the one tenant and site that the access key is of.",
+		MarkdownDescription: "Virtual machines at RWS, their public addresses and security groups, for the one tenant and site that the access key is of.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional: true,
@@ -90,7 +90,7 @@ func (p *rwsProvider) Configure(ctx context.Context, req provider.ConfigureReque
 		resp.Diagnostics.AddError("The provider cannot start", err.Error())
 		return
 	}
-	resp.ResourceData, resp.DataSourceData = c, c
+	resp.ResourceData, resp.DataSourceData = &session{Client: c}, c
 }
 
 func setting(v types.String, name, env string, diags *diag.Diagnostics) string {
@@ -112,23 +112,35 @@ func setting(v types.String, name, env string, diags *diag.Diagnostics) string {
 }
 
 func (p *rwsProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{func() resource.Resource { return &vmResource{} }}
+	return []func() resource.Resource{
+		func() resource.Resource { return &vmResource{} },
+		func() resource.Resource { return &addressResource{} },
+		func() resource.Resource { return &groupResource{} },
+	}
 }
 
 func (p *rwsProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		func() datasource.DataSource { return &imagesDataSource{} },
+		func() datasource.DataSource { return &addressesDataSource{} },
+		func() datasource.DataSource { return &groupsDataSource{} },
 		func() datasource.DataSource { return &tenantDataSource{} },
 		func() datasource.DataSource { return &vmsDataSource{} },
 	}
 }
 
-// clientOf reads what Configure left; nil before it ran.
+// clientOf reads what Configure left for a data source, and sessionOf for a resource; nil before it ran.
 func clientOf(data any, diags *diag.Diagnostics) *client.Client {
+	return left[*client.Client](data, diags)
+}
+
+func sessionOf(data any, diags *diag.Diagnostics) *session { return left[*session](data, diags) }
+
+func left[T any](data any, diags *diag.Diagnostics) (c T) {
 	if data == nil {
-		return nil
+		return c
 	}
-	c, ok := data.(*client.Client)
+	c, ok := data.(T)
 	if !ok {
 		diags.AddError("A fault in the provider", fmt.Sprintf("The provider's data is a %T.", data))
 	}

@@ -117,6 +117,41 @@ func TestValidators(t *testing.T) {
 	}
 }
 
+func TestNetworksAndPorts(t *testing.T) {
+	for s, good := range map[string]bool{
+		"0.0.0.0/0": true, "203.0.113.0/24": true, "203.0.113.7/32": true,
+		"203.0.113.7/24": false, "203.0.113.7": false, "::/0": false, "": false, "203.0.113.0/33": false, "::ffff:203.0.113.0/120": false,
+	} {
+		if d := validate(networkValidator{}, s); d.HasError() == good {
+			t.Errorf("%q: %v", s, d)
+		}
+	}
+	for s, good := range map[string]bool{
+		"1": true, "65535": true, "1-65535": true, "80-80": true, "0": false, "65536": false, "20-10": false, "080": false, "80,81": false, "": false, "-1": false,
+	} {
+		if validPort(s) != good {
+			t.Errorf("%q", s)
+		}
+	}
+}
+
+func TestReadPublic(t *testing.T) {
+	yes, address, kind, name := true, "203.0.113.7", "static", "www"
+	m := vmModel{DynamicAddress: types.BoolValue(false), SecurityGroups: names(nil), PublicAddressName: types.StringNull()}
+	vm := &client.VM{Name: "a"}
+	m.read(vm)
+	if m.SecurityGroups.IsNull() || m.DynamicAddress.IsNull() || !m.PublicAddress.IsNull() {
+		t.Error("what is not said is no difference:", m)
+	}
+	vm.DynamicAddress, vm.SecurityGroups = &yes, &[]string{"web"}
+	vm.PublicAddress, vm.PublicAddressKind, vm.PublicAddressName = &address, &kind, &name
+	m.read(vm)
+	if !m.DynamicAddress.ValueBool() || !m.SecurityGroups.Equal(names([]string{"web"})) || m.PublicAddressName.ValueString() != name ||
+		m.PublicAddress.ValueString() != address || m.PublicAddressKind.ValueString() != kind {
+		t.Error("what is said is taken over:", m)
+	}
+}
+
 func TestSay(t *testing.T) {
 	var d diag.Diagnostics
 	say(&d, "Not made", &client.Error{Code: client.CodeInvalid, Message: "too small", Field: "disk"})

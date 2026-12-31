@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -39,22 +40,29 @@ var (
 	_ resource.ResourceWithModifyPlan  = &vmResource{}
 )
 
-type vmResource struct{ client *client.Client }
+type vmResource struct{ *session }
 
 type vmModel struct {
-	Name         types.String   `tfsdk:"name"`
-	Image        types.String   `tfsdk:"image"`
-	Cores        types.Int64    `tfsdk:"cores"`
-	Memory       types.String   `tfsdk:"memory"`
-	Disk         types.String   `tfsdk:"disk"`
-	SSHPublicKey types.String   `tfsdk:"ssh_public_key"`
-	TenantKeys   types.Bool     `tfsdk:"tenant_keys"`
-	Power        types.String   `tfsdk:"power"`
-	Address      types.String   `tfsdk:"address"`
-	User         types.String   `tfsdk:"user"`
-	Node         types.String   `tfsdk:"node"`
-	Status       types.String   `tfsdk:"status"`
-	Timeouts     timeouts.Value `tfsdk:"timeouts"`
+	Name         types.String `tfsdk:"name"`
+	Image        types.String `tfsdk:"image"`
+	Cores        types.Int64  `tfsdk:"cores"`
+	Memory       types.String `tfsdk:"memory"`
+	Disk         types.String `tfsdk:"disk"`
+	SSHPublicKey types.String `tfsdk:"ssh_public_key"`
+	TenantKeys   types.Bool   `tfsdk:"tenant_keys"`
+	Power        types.String `tfsdk:"power"`
+	Address      types.String `tfsdk:"address"`
+
+	PublicAddressName types.String `tfsdk:"public_address_name"`
+	DynamicAddress    types.Bool   `tfsdk:"dynamic_address"`
+	SecurityGroups    types.Set    `tfsdk:"security_groups"`
+	PublicAddress     types.String `tfsdk:"public_address"`
+	PublicAddressKind types.String `tfsdk:"public_address_kind"`
+
+	User     types.String   `tfsdk:"user"`
+	Node     types.String   `tfsdk:"node"`
+	Status   types.String   `tfsdk:"status"`
+	Timeouts timeouts.Value `tfsdk:"timeouts"`
 }
 
 func (r *vmResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -115,6 +123,35 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 				Default:             stringdefault.StaticString(powerRunning),
 				Validators:          []validator.String{stringvalidator.OneOf(powerRunning, powerStopped)},
 			},
+			"public_address_name": schema.StringAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "The name of the static public address it is to have: `rws_public_address.web.name`. " +
+					"Changed in place, without a restart; it is taken off another VM that has it.",
+				Validators:    []validator.String{nameValidator()},
+				PlanModifiers: []planmodifier.String{addressNameModifier{}},
+			},
+			"dynamic_address": schema.BoolAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "Whether it is given a public address by itself whenever it runs without a static one. " +
+					"A new VM is, where the site has them, unless this is `false`. Changed in place, without a restart.",
+				PlanModifiers: []planmodifier.Bool{dynamicModifier{}},
+			},
+			"security_groups": schema.SetAttribute{
+				Optional: true, Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "The names of its security groups, all of them: what they let in together comes in at its public " +
+					"address, and nothing else. A new VM has none. Changed in place, without a restart.",
+				Validators:    []validator.Set{setvalidator.ValueStringsAre(nameValidator())},
+				PlanModifiers: []planmodifier.Set{groupsModifier{}},
+			},
+			"public_address": schema.StringAttribute{
+				Computed: true,
+				MarkdownDescription: "Its public address now; null when it has none. A dynamic one may change by itself, which is no " +
+					"change to a plan.",
+			},
+			"public_address_kind": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "`static` or `dynamic`; null with no public address.",
+			},
 			"address": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Its address in the tenant's network.",
@@ -145,7 +182,7 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 }
 
 func (r *vmResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	r.client = clientOf(req.ProviderData, &resp.Diagnostics)
+	r.session = sessionOf(req.ProviderData, &resp.Diagnostics)
 }
 
 // imageModifier replaces the VM for another image, but not for another way to say its own.
@@ -247,11 +284,13 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	}
 	var plan, state vmModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	r.alone(ctx, req.Config, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	if req.State.Raw.IsNull() {
 		wayIn(plan, &resp.Diagnostics)
+		r.possible(ctx, plan, true, &resp.Diagnostics)
 		return
 	}
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -274,7 +313,13 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	// be it only in how a size is written. Without a real change, all stays.
 	if plan.sameSettings(state) {
 		resp.Diagnostics.Append(resp.Plan.Set(ctx, &state)...)
+		return
 	}
+	r.possible(ctx, plan, anew, &resp.Diagnostics)
+	// The attributes' own rules may have made the difference, and then the framework has not said this.
+	plan.PublicAddress, plan.PublicAddressKind = types.StringUnknown(), types.StringUnknown()
+	plan.Node, plan.Status = types.StringUnknown(), types.StringUnknown()
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 // replaces repeats the attributes' own rules: the framework does not say here what they decided.
@@ -292,7 +337,8 @@ func replaces(ctx context.Context, req resource.ModifyPlanRequest, plan, state v
 func (m vmModel) sameSettings(o vmModel) bool {
 	return m.Name.Equal(o.Name) && m.Image.Equal(o.Image) && m.Cores.Equal(o.Cores) && m.Memory.Equal(o.Memory) &&
 		m.Disk.Equal(o.Disk) && m.SSHPublicKey.Equal(o.SSHPublicKey) &&
-		m.TenantKeys.Equal(o.TenantKeys) && m.Power.Equal(o.Power) && m.Timeouts.Equal(o.Timeouts)
+		m.TenantKeys.Equal(o.TenantKeys) && m.PublicAddressName.Equal(o.PublicAddressName) &&
+		m.DynamicAddress.Equal(o.DynamicAddress) && m.SecurityGroups.Equal(o.SecurityGroups) && m.Power.Equal(o.Power) && m.Timeouts.Equal(o.Timeouts)
 }
 
 // read takes over what the API says, and keeps how the files write it where that means the same.
@@ -317,11 +363,33 @@ func (m *vmModel) read(vm *client.VM) {
 	if m.SSHPublicKey.IsNull() && vm.SSHPublicKey.Text != "" {
 		m.SSHPublicKey = types.StringValue(vm.SSHPublicKey.Text)
 	}
+	// null from the API is "not known", and no reason for a difference: what is known stays
+	if vm.DynamicAddress != nil {
+		m.DynamicAddress = types.BoolValue(*vm.DynamicAddress)
+		m.PublicAddressName = types.StringPointerValue(vm.PublicAddressName)
+	}
+	if vm.SecurityGroups != nil {
+		m.SecurityGroups = names(*vm.SecurityGroups)
+	}
 	m.live(vm)
 }
 
 // live takes over only what the files do not say.
 func (m *vmModel) live(vm *client.VM) {
+	if m.PublicAddressName.IsUnknown() {
+		m.PublicAddressName = types.StringPointerValue(vm.PublicAddressName)
+	}
+	if m.DynamicAddress.IsUnknown() {
+		m.DynamicAddress = types.BoolPointerValue(vm.DynamicAddress)
+	}
+	if m.SecurityGroups.IsUnknown() {
+		m.SecurityGroups = types.SetNull(types.StringType)
+		if vm.SecurityGroups != nil {
+			m.SecurityGroups = names(*vm.SecurityGroups)
+		}
+	}
+	m.PublicAddress = types.StringPointerValue(vm.PublicAddress)
+	m.PublicAddressKind = types.StringPointerValue(vm.PublicAddressKind)
 	m.Address = types.StringPointerValue(vm.Address)
 	m.User = types.StringPointerValue(vm.User)
 	m.Node = types.StringPointerValue(vm.Node)
@@ -331,6 +399,7 @@ func (m *vmModel) live(vm *client.VM) {
 func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var m vmModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	given := givenBy(ctx, req.Config, &resp.Diagnostics)
 	limit, diags := m.Timeouts.Create(ctx, createTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -338,7 +407,7 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 	name := m.Name.ValueString()
 	summary := "The VM " + name + " was not made"
-	unlock, err := r.client.Lock(ctx)
+	unlock, err := r.Lock(ctx)
 	if err != nil {
 		say(&resp.Diagnostics, summary, err)
 		return
@@ -348,38 +417,44 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	ctx, cancel := context.WithTimeout(ctx, limit) // from here: the turns before are not this VM's time
 	defer cancel()
 
-	ch, err := r.client.CreateVM(ctx, client.NewVM{
+	static := m.PublicAddressName.ValueString()
+	if static != "" { // before a VM is made that could not have it
+		if _, err := r.PublicAddress(ctx, static); err != nil {
+			sayAddress(&resp.Diagnostics, summary, err)
+			return
+		}
+	}
+	ch, err := r.CreateVM(ctx, client.NewVM{
 		Name: name, Image: m.Image.ValueString(), Cores: m.Cores.ValueInt64(), Memory: m.Memory.ValueString(),
 		Disk: m.Disk.ValueString(), SSHPublicKey: strings.TrimSpace(m.SSHPublicKey.ValueString()), TenantKeys: m.TenantKeys.ValueBool(),
+		DynamicAddress: said(m.DynamicAddress), SecurityGroups: groupNames(m.SecurityGroups),
 	}, client.NewIdempotencyKey())
-	if err != nil {
-		switch {
-		case client.HasCode(err, client.CodeTaken):
-			err = fmt.Errorf("%w\n\nIf it is the VM meant here, take it over: tofu import rws_vm.<label> %s", err, name)
-		case client.MaybeDone(err):
-			err = fmt.Errorf("%w\n\nIt may have been made all the same. If the next apply says the name is taken, "+
-				"look at it in the RWS console and take it over with tofu import", err)
-		}
-		say(&resp.Diagnostics, summary, err)
+	if err != nil && !client.HasCode(err, client.CodeUnconfirmed) {
+		say(&resp.Diagnostics, summary, takenOrLost(err, "VM", "rws_vm", name))
 		return
 	}
 
 	// It is accepted, so it is in the state from now on, whatever comes.
-	m.live(&client.VM{Status: "pending"})
-	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
-	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, ch.ID)...)
+	begun := m
+	begun.live(&client.VM{Status: "pending"})
+	resp.Diagnostics.Append(resp.State.Set(ctx, &begun)...)
+	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateGiven, given)...)
+	if ch != nil {
+		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, ch.ID)...)
+	}
 
-	err = r.client.Wait(ctx, ch)
-	if errors.As(err, new(*client.ChangeError)) && client.HasCode(err, client.CodeTaken) {
+	err = r.follow(ctx, "The VM "+name, ch, err, &resp.Diagnostics)
+	failed := errors.As(err, new(*client.ChangeError))
+	if failed && client.HasCode(err, client.CodeTaken) {
 		resp.State.RemoveResource(ctx) // the VM there is another's: kept in the state, it would be removed
 		say(&resp.Diagnostics, summary, err)
 		return
 	}
 	var vm *client.VM
-	if err == nil || errors.As(err, new(*client.ChangeError)) {
+	if err == nil || failed {
 		var readErr error
-		vm, readErr = r.client.VM(ctx, name)
-		if err != nil && client.HasCode(readErr, client.CodeNotFound) {
+		vm, readErr = r.VM(ctx, name)
+		if failed && client.HasCode(readErr, client.CodeNotFound) {
 			resp.State.RemoveResource(ctx) // it failed and left nothing
 			say(&resp.Diagnostics, summary, err)
 			return
@@ -388,71 +463,54 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 			err = readErr
 		}
 	}
-	if err == nil {
+	keep := func() {
 		m.live(vm)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+	}
+	if err == nil {
+		keep()
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, "")...)
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImage, vm.Image)...)
+	}
+	if err == nil && static != "" {
+		if err = r.attach(ctx, static, name, &resp.Diagnostics); err == nil {
+			if vm, err = r.VM(ctx, name); err == nil {
+				keep()
+			}
+		} else {
+			err = fmt.Errorf("the VM is there, without its public address %s: %w", static, err)
+		}
+	}
+	if err == nil {
+		slow(name, ch, &resp.Diagnostics)
 		if m.Power.ValueString() == powerStopped {
-			vm, err = r.update(ctx, name, client.VMPatch{Power: powerStopped})
-			if err == nil {
-				m.live(vm)
-				resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+			if vm, err = r.update(ctx, name, client.VMPatch{Power: powerStopped}, &resp.Diagnostics); err == nil {
+				keep()
 			}
 		}
 	}
 	switch {
 	case err == nil:
+		noAddress(vm, &resp.Diagnostics)
 	case asked.Err() != nil:
-		// An error here would have the next apply make the VM anew. It is known, and the next plan reads how it is.
-		resp.Diagnostics.AddWarning("The VM "+name+" was still being made",
-			"The apply was interrupted. RWS goes on with it, and it is in the state: plan again to see how it is.")
+		stillMaking("The VM "+name, &resp.Diagnostics)
 	case errors.Is(err, context.DeadlineExceeded):
-		say(&resp.Diagnostics, "The VM "+name+" was not ready in "+limit.String(), fmt.Errorf(
-			"%w\n\nRWS goes on with it. It is in the state, marked to be made anew. If it is well after all, keep it with tofu untaint", err))
+		say(&resp.Diagnostics, "The VM "+name+" was not ready in "+limit.String(), fmt.Errorf("%w\n\nRWS goes on with it.%s", err, untaint))
 	default:
-		say(&resp.Diagnostics, "The VM "+name+" was not made as asked", err)
+		say(&resp.Diagnostics, "The VM "+name+" was not made as asked", fmt.Errorf("%w%s", err, untaint))
 	}
-}
-
-// errNotOurs: the name was taken by another VM after the create was accepted. That VM is never touched.
-var errNotOurs = errors.New("the VM of this name is not the one that was asked for here")
-
-// settle looks at the create of an apply that stopped early, and with wait waits for its end. Until RWS has it
-// written down, it says that the VM is not found, and a removal asked for then would leave the VM behind.
-func (r *vmResource) settle(ctx context.Context, p privateGetter, wait bool) (running bool, err error) {
-	id := getPrivate[client.ID](ctx, p, privateChange)
-	if id == "" {
-		return false, nil
-	}
-	ch, err := r.client.Change(ctx, id)
-	if err == nil && ch.State == client.StateRunning && !wait {
-		return true, nil
-	}
-	if err == nil {
-		err = r.client.Wait(ctx, ch)
-	}
-	switch {
-	case errors.As(err, new(*client.ChangeError)) && client.HasCode(err, client.CodeTaken):
-		return false, errNotOurs
-	case errors.As(err, new(*client.ChangeError)), client.HasCode(err, client.CodeNotFound):
-		return false, nil // how it went is seen at the VM
-	}
-	return false, err
 }
 
 // update asks for a change and answers the VM after it.
-func (r *vmResource) update(ctx context.Context, name string, p client.VMPatch) (*client.VM, error) {
+func (r *vmResource) update(ctx context.Context, name string, p client.VMPatch, diags *diag.Diagnostics) (*client.VM, error) {
 	if p != (client.VMPatch{}) {
-		ch, err := r.client.UpdateVM(ctx, name, p)
-		if err == nil && ch != nil {
-			err = r.client.Wait(ctx, ch)
-		}
-		if err != nil {
+		ch, err := r.UpdateVM(ctx, name, p)
+		if err = r.follow(ctx, "The VM "+name, ch, err, diags); err != nil {
 			return nil, err
 		}
+		slow(name, ch, diags)
 	}
-	return r.client.VM(ctx, name)
+	return r.VM(ctx, name)
 }
 
 func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -461,26 +519,9 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
 	name := m.Name.ValueString()
-	making, err := r.settle(ctx, req.Private, false)
-	if errors.Is(err, errNotOurs) {
-		resp.State.RemoveResource(ctx)
-		return
-	}
-	var vm *client.VM
-	if err == nil {
-		vm, err = r.client.VM(ctx, name)
-	}
-	if client.HasCode(err, client.CodeNotFound) {
-		if !making { // else it may not be there yet
-			resp.State.RemoveResource(ctx)
-		}
-		return
-	}
-	if err != nil {
-		say(&resp.Diagnostics, "The VM "+name+" cannot be read", err)
+	vm := look(ctx, r.session, "The VM "+name, req, resp, func(ctx context.Context) (*client.VM, error) { return r.VM(ctx, name) })
+	if vm == nil {
 		return
 	}
 	m.read(vm)
@@ -489,15 +530,13 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	if vm.SSHPublicKey.Said && getPrivate[bool](ctx, req.Private, privateImported) {
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImported, false)...)
 	}
-	if !making && getPrivate[client.ID](ctx, req.Private, privateChange) != "" {
-		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, "")...)
-	}
 }
 
 func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state vmModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	given := givenBy(ctx, req.Config, &resp.Diagnostics)
 	limit, diags := plan.Timeouts.Update(ctx, updateTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -509,7 +548,10 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	}
 	name := state.Name.ValueString()
 	summary := "The VM " + name + " was not changed as asked"
-	unlock, err := r.client.Lock(ctx)
+	if r.possible(ctx, plan, true, &resp.Diagnostics); resp.Diagnostics.HasError() {
+		return
+	}
+	unlock, err := r.Lock(ctx)
 	if err != nil {
 		say(&resp.Diagnostics, summary, err)
 		return
@@ -521,12 +563,27 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	// on an error the old state stays, and the next plan reads what became of it
 	var vm *client.VM
 	if _, err = r.settle(ctx, req.Private, true); err == nil {
-		vm, err = r.update(ctx, name, patch(plan, state))
+		vm, err = r.update(ctx, name, patch(plan, state), &resp.Diagnostics)
 	}
 	if err != nil {
 		say(&resp.Diagnostics, summary, err)
 		return
 	}
+	if had, want := state.PublicAddressName.ValueString(), plan.PublicAddressName.ValueString(); had != want {
+		if want != "" {
+			err = r.attach(ctx, want, name, &resp.Diagnostics)
+		} else {
+			err = r.detach(ctx, had, name, &resp.Diagnostics)
+		}
+		if err == nil {
+			vm, err = r.VM(ctx, name)
+		}
+		if err != nil {
+			sayAddress(&resp.Diagnostics, summary, err)
+			return
+		}
+	}
+	noAddress(vm, &resp.Diagnostics)
 	address, user := plan.Address, plan.User
 	plan.live(vm)
 	// a plan's word is kept, even if they moved since: the next read says so
@@ -538,6 +595,7 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImage, vm.Image)...)
+	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateGiven, given)...)
 	if !plan.SSHPublicKey.Equal(state.SSHPublicKey) {
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImported, false)...)
 	}
@@ -556,6 +614,12 @@ func patch(plan, state vmModel) (p client.VMPatch) {
 	if !plan.Power.Equal(state.Power) {
 		p.Power = plan.Power.ValueString()
 	}
+	if !plan.DynamicAddress.Equal(state.DynamicAddress) {
+		p.DynamicAddress = said(plan.DynamicAddress)
+	}
+	if !plan.SecurityGroups.Equal(state.SecurityGroups) {
+		p.SecurityGroups = groupNames(plan.SecurityGroups)
+	}
 	return p
 }
 
@@ -568,25 +632,9 @@ func (r *vmResource) Delete(ctx context.Context, req resource.DeleteRequest, res
 		return
 	}
 	name := m.Name.ValueString()
-	unlock, err := r.client.Lock(ctx)
-	if err == nil {
-		defer unlock()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-		if _, err = r.settle(ctx, req.Private, true); errors.Is(err, errNotOurs) {
-			return // there is nothing of ours
-		}
-		if err == nil {
-			var ch *client.Change
-			if ch, err = r.client.DeleteVM(ctx, name); err == nil {
-				err = r.client.Wait(ctx, ch)
-			}
-		}
-	}
-	if err != nil && !client.HasCode(err, client.CodeNotFound) {
-		say(&resp.Diagnostics, "The VM "+name+" was not removed", err)
-	}
+	r.remove(ctx, limit, "The VM "+name, req.Private, func(ctx context.Context) (*client.Change, error) {
+		return r.DeleteVM(ctx, name)
+	}, &resp.Diagnostics)
 }
 
 func (r *vmResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

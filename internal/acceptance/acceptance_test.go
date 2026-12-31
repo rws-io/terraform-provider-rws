@@ -969,11 +969,62 @@ func TestRealAPI(t *testing.T) {
 	p.write(`resource "rws_vm" "many" {
   count = 3
   name  = "rws-provider-test${count.index}"` + body + "}\n")
-	if out, code := p.run("apply", "-auto-approve"); code != 0 {
+	if out, code := p.run("apply", "-auto-approve"); code != 0 && strings.Contains(out, "(over_quota)") {
+		t.Log("three at once: the tenant's quota has no room for them")
+	} else if code != 0 {
 		t.Error("three at once:", out)
 	} else {
 		p.empty()
 		t.Log("three at once: done")
 	}
 	try("create with its own key", body+"\n ssh_public_key = \""+key+"\"")
+	p.write("")
+	p.apply()
+
+	p.write("data \"rws_tenant\" \"me\" {}\noutput \"has\" { value = \"has ${length(data.rws_tenant.me.features)}\" }\n")
+	if out := p.apply(); strings.Contains(out, "has 0") {
+		t.Log("public addresses and security groups: this site has none")
+		return
+	}
+	public := func(port string) string {
+		return `
+resource "rws_security_group" "test" {
+  name  = "rws-provider-test"
+  rules = [{ protocol = "tcp", port = "` + port + `", from = "203.0.113.0/24" }, { protocol = "icmp", from = "203.0.113.7/32" }]
+}
+resource "rws_public_address" "test" { name = "rws-provider-test" }
+`
+	}
+	const both = "\n security_groups = [rws_security_group.test.name]\n public_address_name = rws_public_address.test.name\n"
+	step := func(what, text string) {
+		t.Helper()
+		p.write(text)
+		if out, code := p.run("apply", "-auto-approve"); code != 0 {
+			t.Errorf("%s: %s", what, out)
+			return
+		}
+		p.empty()
+		t.Logf("%s: done", what)
+	}
+	step("address, group and VM", public("22")+vm(name, body+both))
+	at := p.is("rws_public_address.test")["address"]
+	if is := p.vm(); is["public_address"] != at || is["public_address_kind"] != "static" {
+		t.Error("the VM does not have the address", at, is)
+	}
+	step("a rule", public("8000-8100")+vm(name, body+both))
+	p.ok("apply", "-auto-approve", "-replace=rws_vm.demo")
+	p.empty()
+	if is := p.vm(); is["public_address"] != at {
+		t.Error("the new VM does not have the address", at, is)
+	}
+	step("lines taken out", public("22")+vm(name, body))
+	if is := p.vm(); is["public_address"] == at || is["public_address_name"] != nil {
+		t.Error("the VM has the address still", at, is)
+	}
+	for id, what := range map[string]string{"rws_public_address.test": name, "rws_security_group.test": name} {
+		p.ok("state", "rm", id)
+		p.ok("import", id, what)
+		p.empty()
+	}
+	step("all together away", "")
 }

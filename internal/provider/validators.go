@@ -2,16 +2,89 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
 func nameValidator() validator.String {
 	return stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$`),
 		"up to 20 lower-case letters, digits and dashes, a letter first and no dash last")
+}
+
+// networkValidator: one IPv4 network, by its first address.
+type networkValidator struct{}
+
+func (networkValidator) Description(context.Context) string {
+	return "one IPv4 network, such as 203.0.113.0/24; a single address is 203.0.113.7/32, and anywhere is 0.0.0.0/0"
+}
+
+func (v networkValidator) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+func (v networkValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if !has(req.ConfigValue) {
+		return
+	}
+	said := req.ConfigValue.ValueString()
+	p, err := netip.ParsePrefix(said)
+	switch {
+	case err != nil || !p.Addr().Is4():
+		resp.Diagnostics.AddAttributeError(req.Path, "Not an IPv4 network", fmt.Sprintf("%q is not %s.", said, v.Description(ctx)))
+	case p.Masked() != p:
+		resp.Diagnostics.AddAttributeError(req.Path, "Not the first address of the network",
+			fmt.Sprintf("%s is in the network %s: write that, or %s/32 for the one address.", said, p.Masked(), p.Addr()))
+	}
+}
+
+// ruleValidator: tcp and udp have a port, icmp has none.
+type ruleValidator struct{}
+
+func (ruleValidator) Description(context.Context) string {
+	return "a port, or a range such as 8000-8100, for tcp and udp; none for icmp"
+}
+
+func (v ruleValidator) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+var portForm = regexp.MustCompile(`^([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?$`)
+
+func validPort(s string) bool {
+	m := portForm.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	first, _ := strconv.Atoi(m[1])
+	last := first
+	if m[2] != "" {
+		last, _ = strconv.Atoi(m[2])
+	}
+	return first <= last && last <= 65535
+}
+
+func (ruleValidator) ValidateObject(ctx context.Context, req validator.ObjectRequest, resp *validator.ObjectResponse) {
+	if !has(req.ConfigValue) {
+		return
+	}
+	var r ruleModel
+	resp.Diagnostics.Append(req.ConfigValue.As(ctx, &r, basetypes.ObjectAsOptions{})...)
+	if resp.Diagnostics.HasError() || r.Protocol.IsUnknown() || r.Port.IsUnknown() {
+		return
+	}
+	switch icmp := r.Protocol.ValueString() == "icmp"; {
+	case icmp && !r.Port.IsNull():
+		resp.Diagnostics.AddAttributeError(req.Path, "A rule for icmp has no port", "Leave port out: icmp is ping, and has no ports.")
+	case !icmp && r.Port.IsNull():
+		resp.Diagnostics.AddAttributeError(req.Path, "The rule has no port",
+			"Write a port, such as \"443\", or a range, such as \"8000-8100\". All of them are \"1-65535\".")
+	case !icmp && !validPort(r.Port.ValueString()):
+		resp.Diagnostics.AddAttributeError(req.Path, "Not a port",
+			fmt.Sprintf("%q is not a port from 1 to 65535, such as \"443\", or a range, such as \"8000-8100\".", r.Port.ValueString()))
+	}
 }
 
 func memoryValidator() validator.String {

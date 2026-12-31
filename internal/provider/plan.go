@@ -12,11 +12,12 @@ import (
 	"github.com/rws-io/terraform-provider-rws/internal/sizes"
 )
 
-// What the private state holds beside a VM.
+// What the private state holds beside a VM; privateChange beside the others too.
 const (
 	privateImage    = "image"    // the image as the API last said it, perhaps with its date
-	privateChange   = "change"   // the change that makes the VM, while its end was not seen
+	privateChange   = "change"   // the change that makes it, while its end was not seen
 	privateImported = "imported" // true when the VM was imported and the API did not say its own ssh key
+	privateGiven    = "given"    // what the files gave the VM at the last apply, see given
 )
 
 type privateGetter interface {

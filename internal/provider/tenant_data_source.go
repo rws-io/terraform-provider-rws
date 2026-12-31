@@ -18,6 +18,8 @@ type tenantModel struct {
 	Status  types.String  `tfsdk:"status"`
 	Quota   []quotaModel  `tfsdk:"quota"`
 	Network *networkModel `tfsdk:"network"`
+
+	Features []types.String `tfsdk:"features"`
 }
 
 type quotaModel struct {
@@ -40,7 +42,7 @@ func (d *tenantDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 		return schema.StringAttribute{Computed: true, MarkdownDescription: s}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The tenant that the access key is of, with its quota and network.",
+		MarkdownDescription: "The tenant that the access key is of, with its quota, its network and what its site has.",
 		Attributes: map[string]schema.Attribute{
 			"tenant": text("The tenant's name."),
 			"site":   text("The site the access key is for."),
@@ -53,6 +55,10 @@ func (d *tenantDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 					"used":  text("How much is used, as a text: a number, or a size such as `2G`."),
 					"limit": text("How much there may be, written the same way."),
 				}},
+			},
+			"features": schema.ListAttribute{
+				Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "What the site has: `public_addresses`, `security_groups`. Empty when it has neither.",
 			},
 			"network": schema.SingleNestedAttribute{
 				Computed:            true,
@@ -80,7 +86,7 @@ func (d *tenantDataSource) Read(ctx context.Context, _ datasource.ReadRequest, r
 	}
 	m := tenantModel{
 		Tenant: types.StringValue(t.Tenant), Site: types.StringValue(t.Site), Status: types.StringPointerValue(t.Status),
-		Quota: []quotaModel{},
+		Quota: []quotaModel{}, Features: texts(t.Features),
 	}
 	for _, q := range t.Quota {
 		m.Quota = append(m.Quota, quotaModel{types.StringValue(q.Name),
