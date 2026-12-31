@@ -8,6 +8,8 @@ The OpenTofu provider for RWS. README.md says how it is built, installed and tes
 - **The secret key** is in no log, error or state. Never log a header or a body. Redirects are not followed.
 - **A VM is gone only when the API says `not_found`.** Any other 404 is an error: forgetting a VM makes a second one.
 - **Replacing a VM loses its data.** A way to write the same thing differently must never do it.
+- **Who logs in** (`ssh_public_key`, `tenant_keys`) is fixed as a VM is made. Left out, or not known (a state of 0.1.0,
+  an API that does not say), it never replaces a VM; `wayIn` refuses a new one without either.
 - **A second plan is always empty.** `sameSettings` in `vm_resource.go` keeps it so. A new attribute goes in there too.
 - **An interrupted create is a warning**, so that the VM is not marked to be made anew.
 - **RWS makes a VM known only a while after it accepts it.** The change's id stays in the private state until its end is

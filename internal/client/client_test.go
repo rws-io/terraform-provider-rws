@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func to(t *testing.T, h http.Handler) *Client {
 }
 
 func demo(name string) NewVM {
-	return NewVM{Name: name, Image: "debian-13", Cores: 1, Memory: "512M", Disk: "10G"}
+	return NewVM{Name: name, Image: "debian-13", Cores: 1, Memory: "512M", Disk: "10G", TenantKeys: true}
 }
 
 func create(t *testing.T, c *Client, name string) {
@@ -320,5 +321,16 @@ func TestLock(t *testing.T) {
 	unlock()
 	if _, err := c.Lock(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWhoLogsIn(t *testing.T) {
+	for body, want := range map[string]OwnKey{
+		`{}`: {}, `{"ssh_public_key":null}`: {Said: true}, `{"ssh_public_key":"ssh-ed25519 AAAA"}`: {Said: true, Text: "ssh-ed25519 AAAA"},
+	} {
+		var vm VM
+		if err := json.Unmarshal([]byte(body), &vm); err != nil || vm.SSHPublicKey != want || vm.TenantKeys != nil {
+			t.Errorf("%s: %+v, %v", body, vm, err)
+		}
 	}
 }

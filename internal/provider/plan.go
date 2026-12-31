@@ -16,7 +16,7 @@ import (
 const (
 	privateImage    = "image"    // the image as the API last said it, perhaps with its date
 	privateChange   = "change"   // the change that makes the VM, while its end was not seen
-	privateImported = "imported" // true when the VM was imported and its own ssh key is not known
+	privateImported = "imported" // true when the VM was imported and the API did not say its own ssh key
 )
 
 type privateGetter interface {
@@ -69,8 +69,10 @@ func sameSize() planmodifier.String {
 	return sameText{"The same amount written in another unit is no change.", sizes.Equal}
 }
 
-func sameKey() planmodifier.String {
-	return sameText{"Space around the key is no change.", func(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }}
+// sameKey: the comment after a key, and space around it, let nobody else in.
+func sameKey(a, b string) bool {
+	x, y := strings.Fields(a), strings.Fields(b)
+	return len(x) > 1 && len(y) > 1 && x[0] == y[0] && x[1] == y[1]
 }
 
 func has(v interface {

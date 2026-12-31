@@ -37,7 +37,8 @@ output "ssh" {
 
 ### Optional
 
-- `ssh_public_key` (String) One public ssh key for this VM, beside the tenant's: the one line of a `.pub` file. Another key makes another VM.
+- `ssh_public_key` (String) A public ssh key for this VM alone: the one line of a `.pub` file. Needed for a new VM, unless `tenant_keys` is true. Another key makes another VM, another comment after it does not; left out, a VM keeps the one it was made with.
+- `tenant_keys` (Boolean) Whether the tenant's ssh keys log in to it too, as they are when it is made. By default `false`. Another value makes another VM; left out, a VM keeps what it was made with.
 - `power` (String) `running` (the default) or `stopped`. Changed in place.
 - `timeouts` (Attributes) How long each may take, such as `"15m"`: `create`, `update` and `delete`. By default 10 minutes each.
 
@@ -48,9 +49,18 @@ output "ssh" {
 - `node` (String) The node it runs on.
 - `status` (String) What it is now: `running`, `stopped`, `pending`, `removing` or `unknown`. It is only read: `power` is what is asked for, so a VM that stopped by itself is no change to a plan.
 
+## Who logs in
+
+A new VM needs `ssh_public_key`, `tenant_keys = true`, or both. With neither, the plan is refused, also when it would
+make a VM anew.
+
+The keys are put in as the VM is made. **Leaving an attribute out changes nothing at a VM there is**: taking
+`ssh_public_key` away does not lock that key out. To do that, remove it inside the VM, or make the VM anew
+(`tofu apply -replace=rws_vm.web`). A VM made anew has only what is written.
+
 ## Making a VM anew loses its data
 
-A VM has one disk. Another `name`, `image` or `ssh_public_key` makes a new VM, and what was on the old one is lost.
+A VM has one disk. Another `name`, `image`, `ssh_public_key` or `tenant_keys` makes a new VM, and what was on the old one is lost.
 `prevent_destroy` guards against it:
 
 ```terraform
@@ -78,5 +88,8 @@ By its name:
 tofu import rws_vm.web web
 ```
 
-RWS does not say which `ssh_public_key` a VM was made with. The one written for an imported VM is noted in the state
-once, and is not put on the VM.
+Its `ssh_public_key` and `tenant_keys` are read from RWS. Written, they must be the same, else the plan makes the VM
+anew; left out, the VM keeps them. An `import` block with `tofu plan -generate-config-out=web.tf` writes them for you.
+
+An RWS from before `tenant_keys` does not say them. Then what is first written for an imported VM is noted in the
+state, unchecked, and is not put on the VM.

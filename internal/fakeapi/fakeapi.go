@@ -34,8 +34,27 @@ type VM struct {
 	Address *string `json:"address"`
 	User    *string `json:"user"`
 	Node    *string `json:"node"`
-	SSHKey  string  `json:"-"`
 	Made    int     `json:"-"` // counts up: two VMs of one name differ in it
+	// who logs in, which a Silent server does not say
+	SSHKey     string `json:"-"`
+	TenantKeys bool   `json:"-"`
+}
+
+// said is a VM as it is answered: a copy, since it is written out after the lock.
+func (s *Server) said(v *VM) any {
+	if s.Silent {
+		return *v
+	}
+	a := struct {
+		VM
+		SSHPublicKey *string `json:"ssh_public_key"`
+		TenantKeys   bool    `json:"tenant_keys"`
+	}{VM: *v, TenantKeys: v.TenantKeys}
+	if v.SSHKey != "" {
+		key := v.SSHKey
+		a.SSHPublicKey = &key
+	}
+	return a
 }
 
 // Error is the body of a refusal.
@@ -85,6 +104,7 @@ type Server struct {
 	FailNext   *Error // the next change fails with this
 	FailKeeps  bool   // and its VM stays
 	NoKeys     bool   // ssh_public_key is unsupported
+	Silent     bool   // an API from before tenant_keys: every VM has them, and none says who logs in
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change
@@ -212,9 +232,9 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		return 200, map[string]any{"images": []map[string]any{
 			{"name": "debian-13-20261101", "latest": nil}, {"name": "debian-13-20261217", "latest": "debian-13"}}}
 	case r.Method == "GET" && path == "/vms":
-		all := []*VM{}
+		all := []any{}
 		for _, v := range s.VMs {
-			all = append(all, v)
+			all = append(all, s.said(v))
 		}
 		return 200, map[string]any{"vms": all}
 	case r.Method == "GET" && what == "changes":
@@ -228,8 +248,7 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		v := s.VMs[name]
 		switch r.Method {
 		case "GET":
-			copied := *v
-			return 200, copied
+			return 200, s.said(v)
 		case "PATCH":
 			return s.update(v, body)
 		case "DELETE":
@@ -255,6 +274,7 @@ func (s *Server) create(key string, body []byte) (int, any) {
 		Name, Image, Memory, Disk string
 		Cores                     int64
 		SSHPublicKey              *string `json:"ssh_public_key"`
+		TenantKeys                bool    `json:"tenant_keys"`
 	}
 	if json.Unmarshal(body, &in) != nil {
 		return 422, refuse("invalid", "not JSON", "")
@@ -274,6 +294,10 @@ func (s *Server) create(key string, body []byte) (int, any) {
 		return 409, refuse("busy", "ctm is at work on this tenant", "")
 	case s.VMs[in.Name] != nil:
 		return 409, refuse("taken", "there is a VM called "+in.Name, "name")
+	case s.Silent && in.TenantKeys:
+		return 422, refuse("invalid", "tenant_keys is not something to set here", "tenant_keys")
+	case !s.Silent && in.SSHPublicKey == nil && !in.TenantKeys:
+		return 422, refuse("invalid", "nobody could log in", "ssh_public_key")
 	case s.NoKeys && in.SSHPublicKey != nil:
 		return 422, refuse("unsupported", "this ctm cannot give one VM a key", "ssh_public_key")
 	case len(s.VMs) >= s.MaxVMs:
@@ -282,7 +306,7 @@ func (s *Server) create(key string, body []byte) (int, any) {
 	s.made++
 	address, user, node := fmt.Sprintf("10.0.0.%d", 9+s.made), "debian", "n1"
 	v := &VM{Name: in.Name, Status: "pending", Power: "running", Image: in.Image, Cores: in.Cores,
-		Memory: in.Memory, Disk: in.Disk, Made: s.made}
+		Memory: in.Memory, Disk: in.Disk, TenantKeys: in.TenantKeys || s.Silent, Made: s.made}
 	if in.SSHPublicKey != nil {
 		v.SSHKey = *in.SSHPublicKey
 	}
@@ -331,7 +355,7 @@ func (s *Server) update(v *VM, body []byte) (int, any) {
 		return 409, refuse("busy", "ctm is at work on this tenant", "")
 	}
 	if next == *v {
-		return 200, next
+		return 200, s.said(v)
 	}
 	return 202, s.start("update", v.Name, func() { *v = next }, func() {})
 }

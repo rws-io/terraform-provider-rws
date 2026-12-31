@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -47,6 +48,7 @@ type vmModel struct {
 	Memory       types.String   `tfsdk:"memory"`
 	Disk         types.String   `tfsdk:"disk"`
 	SSHPublicKey types.String   `tfsdk:"ssh_public_key"`
+	TenantKeys   types.Bool     `tfsdk:"tenant_keys"`
 	Power        types.String   `tfsdk:"power"`
 	Address      types.String   `tfsdk:"address"`
 	User         types.String   `tfsdk:"user"`
@@ -95,11 +97,17 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 				PlanModifiers:       []planmodifier.String{sameSize()},
 			},
 			"ssh_public_key": schema.StringAttribute{
-				Optional: true,
-				MarkdownDescription: "One public ssh key for this VM, beside the tenant's: the one line of a `.pub` file. " +
-					"Another key makes another VM.",
+				Optional: true, Computed: true,
+				MarkdownDescription: "A public ssh key for this VM alone: the one line of a `.pub` file. Needed for a new VM, unless " +
+					"`tenant_keys` is true. Another key makes another VM; left out, a VM keeps the one it was made with.",
 				Validators:    []validator.String{publicKeyValidator{}},
-				PlanModifiers: []planmodifier.String{sameKey(), stringplanmodifier.RequiresReplaceIf(keyReplaces, keyRule, keyRule)},
+				PlanModifiers: []planmodifier.String{keyModifier{}},
+			},
+			"tenant_keys": schema.BoolAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "Whether the tenant's ssh keys log in to it too, as they are when it is made. By default `false`. " +
+					"Another value makes another VM; left out, a VM keeps what it was made with.",
+				PlanModifiers: []planmodifier.Bool{tenantKeysModifier{}},
 			},
 			"power": schema.StringAttribute{
 				Optional: true, Computed: true,
@@ -140,13 +148,6 @@ func (r *vmResource) Configure(_ context.Context, req resource.ConfigureRequest,
 	r.client = clientOf(req.ProviderData, &resp.Diagnostics)
 }
 
-const keyRule = "Another key makes another VM, except that the key of an imported VM is taken as it is written."
-
-// keyReplaces: the API does not say a VM's own key, so after an import the first one written is believed.
-func keyReplaces(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = !req.StateValue.IsNull() || !getPrivate[bool](ctx, req.Private, privateImported)
-}
-
 // imageModifier replaces the VM for another image, but not for another way to say its own.
 type imageModifier struct{}
 
@@ -167,17 +168,87 @@ func (imageModifier) PlanModifyString(ctx context.Context, req planmodifier.Stri
 	}
 }
 
+const keptRule = "Another value makes another VM. Left out, a VM keeps what it was made with."
+
+// keyModifier: none for a new VM. One there is keeps its own when the files say nothing, so that an imported one
+// is not made anew for what it was made with. To make a VM anew, OpenTofu plans it a second time as a new one.
+type keyModifier struct{}
+
+func (keyModifier) Description(context.Context) string         { return keptRule }
+func (keyModifier) MarkdownDescription(context.Context) string { return keptRule }
+
+func (keyModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	switch {
+	case req.Plan.Raw.IsNull():
+	case req.ConfigValue.IsNull():
+		resp.PlanValue = req.StateValue
+	case req.State.Raw.IsNull():
+	case has(req.ConfigValue) && sameKey(req.StateValue.ValueString(), req.ConfigValue.ValueString()):
+		resp.PlanValue = req.StateValue
+	default:
+		resp.RequiresReplace = keyReplaces(ctx, req.Private, req.StateValue)
+	}
+}
+
+// keyReplaces says it of a key that is not the state's. When the API did not say an imported VM's own, the first one
+// written is believed.
+func keyReplaces(ctx context.Context, p privateGetter, state types.String) bool {
+	return !state.IsNull() || !getPrivate[bool](ctx, p, privateImported)
+}
+
+// tenantKeysModifier does as keyModifier, and a new VM has false.
+type tenantKeysModifier struct{}
+
+func (tenantKeysModifier) Description(context.Context) string         { return keptRule }
+func (tenantKeysModifier) MarkdownDescription(context.Context) string { return keptRule }
+
+func (tenantKeysModifier) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
+	switch {
+	case req.Plan.Raw.IsNull():
+	case req.ConfigValue.IsNull() && req.State.Raw.IsNull():
+		resp.PlanValue = types.BoolValue(false)
+	case req.ConfigValue.IsNull():
+		resp.PlanValue = req.StateValue
+	default:
+		resp.RequiresReplace = tenantKeysReplace(req.PlanValue, req.StateValue)
+	}
+}
+
+// tenantKeysReplace: null is a state of 0.1.0, or an API that does not say. It is no reason to lose a VM.
+func tenantKeysReplace(plan, state types.Bool) bool {
+	return has(plan) && has(state) && !plan.Equal(state)
+}
+
+// wayIn says at plan time what the API would refuse, before a VM is destroyed to be made anew.
+func wayIn(plan vmModel, diags *diag.Diagnostics) {
+	if plan.SSHPublicKey.IsNull() && !plan.TenantKeys.IsUnknown() && !plan.TenantKeys.ValueBool() {
+		diags.AddAttributeError(path.Root("ssh_public_key"), "Nobody could log in to the VM",
+			"Give it an ssh_public_key, or tenant_keys = true for the tenant's.")
+	}
+}
+
 func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var plan, state vmModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if req.State.Raw.IsNull() {
+		wayIn(plan, &resp.Diagnostics)
+		return
+	}
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !replaces(ctx, req, plan, state) &&
+	anew := replaces(ctx, req, plan, state)
+	if anew {
+		wayIn(plan, &resp.Diagnostics)
+	}
+	if !anew &&
 		has(plan.Disk) && sizes.Less(plan.Disk.ValueString(), state.Disk.ValueString()) {
 		resp.Diagnostics.AddAttributeError(path.Root("disk"), "A disk does not shrink",
 			fmt.Sprintf("The VM %s has a disk of %s, and %s is smaller. Write %s or more. To have a smaller disk, "+
@@ -186,7 +257,7 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	}
 	if state.SSHPublicKey.IsNull() && has(plan.SSHPublicKey) && getPrivate[bool](ctx, req.Private, privateImported) {
 		resp.Diagnostics.AddAttributeWarning(path.Root("ssh_public_key"), "The key of an imported VM is not checked",
-			"The API does not say which key the VM "+state.Name.ValueString()+" was made with. This one is noted in the state "+
+			"This RWS API does not say which key the VM "+state.Name.ValueString()+" was made with. This one is noted in the state "+
 				"as its key, and not put on the VM.")
 	}
 	// The framework says "known after apply" for what is computed as soon as the files differ from the state,
@@ -204,13 +275,14 @@ func replaces(ctx context.Context, req resource.ModifyPlanRequest, plan, state v
 	if !plan.Image.Equal(state.Image) && (!has(plan.Image) || plan.Image.ValueString() != getPrivate[string](ctx, req.Private, privateImage)) {
 		return true
 	}
-	return !plan.SSHPublicKey.Equal(state.SSHPublicKey) &&
-		(!state.SSHPublicKey.IsNull() || !getPrivate[bool](ctx, req.Private, privateImported))
+	return tenantKeysReplace(plan.TenantKeys, state.TenantKeys) ||
+		!plan.SSHPublicKey.Equal(state.SSHPublicKey) && keyReplaces(ctx, req.Private, state.SSHPublicKey)
 }
 
 func (m vmModel) sameSettings(o vmModel) bool {
 	return m.Name.Equal(o.Name) && m.Image.Equal(o.Image) && m.Cores.Equal(o.Cores) && m.Memory.Equal(o.Memory) &&
-		m.Disk.Equal(o.Disk) && m.SSHPublicKey.Equal(o.SSHPublicKey) && m.Power.Equal(o.Power) && m.Timeouts.Equal(o.Timeouts)
+		m.Disk.Equal(o.Disk) && m.SSHPublicKey.Equal(o.SSHPublicKey) &&
+		m.TenantKeys.Equal(o.TenantKeys) && m.Power.Equal(o.Power) && m.Timeouts.Equal(o.Timeouts)
 }
 
 // read takes over what the API says, and keeps how the files write it where that means the same.
@@ -227,6 +299,14 @@ func (m *vmModel) read(vm *client.VM) {
 		m.Disk = types.StringValue(vm.Disk)
 	}
 	m.Power = types.StringValue(vm.Power)
+	if vm.TenantKeys != nil {
+		m.TenantKeys = types.BoolValue(*vm.TenantKeys)
+	}
+	// It is never changed at a VM, so one that is known stays: also one that was noted unchecked after an import,
+	// which would have the VM made anew if it turned out to be another.
+	if m.SSHPublicKey.IsNull() && vm.SSHPublicKey.Text != "" {
+		m.SSHPublicKey = types.StringValue(vm.SSHPublicKey.Text)
+	}
 	m.live(vm)
 }
 
@@ -260,7 +340,7 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 
 	ch, err := r.client.CreateVM(ctx, client.NewVM{
 		Name: name, Image: m.Image.ValueString(), Cores: m.Cores.ValueInt64(), Memory: m.Memory.ValueString(),
-		Disk: m.Disk.ValueString(), SSHPublicKey: strings.TrimSpace(m.SSHPublicKey.ValueString()),
+		Disk: m.Disk.ValueString(), SSHPublicKey: strings.TrimSpace(m.SSHPublicKey.ValueString()), TenantKeys: m.TenantKeys.ValueBool(),
 	}, client.NewIdempotencyKey())
 	if err != nil {
 		switch {
@@ -396,6 +476,9 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	m.read(vm)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 	resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImage, vm.Image)...)
+	if vm.SSHPublicKey.Said && getPrivate[bool](ctx, req.Private, privateImported) {
+		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateImported, false)...)
+	}
 	if !making && getPrivate[client.ID](ctx, req.Private, privateChange) != "" {
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, "")...)
 	}

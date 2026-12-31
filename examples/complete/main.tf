@@ -2,7 +2,7 @@ terraform {
   required_providers {
     rws = {
       source  = "rws-io/rws"
-      version = "~> 0.1"
+      version = "~> 0.2"
     }
   }
 }
@@ -18,6 +18,9 @@ resource "rws_vm" "demo" {
   cores  = 1
   memory = "2G"
   disk   = "20G"
+
+  # who logs in: this key, and no other
+  ssh_public_key = file("~/.ssh/id_ed25519.pub")
 
   timeouts = {
     create = "15m"

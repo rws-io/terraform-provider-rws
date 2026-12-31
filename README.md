@@ -33,7 +33,7 @@ Make an access key on the tenant's page of the RWS console. Its secret is shown 
       required_providers {
         rws = {
           source  = "rws-io/rws"
-          version = "~> 0.1"
+          version = "~> 0.2"
         }
       }
     }
@@ -46,6 +46,9 @@ Make an access key on the tenant's page of the RWS console. Its secret is shown 
       cores  = 1
       memory = "2G"
       disk   = "20G"
+
+      # who logs in: this key, and no other
+      ssh_public_key = file("~/.ssh/id_ed25519.pub")
     }
 
     output "ssh" {

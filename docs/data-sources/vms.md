@@ -37,3 +37,5 @@ output "running" {
   - `address` (String) Its address in the tenant's network.
   - `user` (String) The user to log in as.
   - `node` (String) The machine it runs on.
+  - `ssh_public_key` (String) The public ssh key it was made with for itself alone; null when it has none, or the API does not say.
+  - `tenant_keys` (Boolean) Whether it was made with the tenant's ssh keys; null when the API does not say.

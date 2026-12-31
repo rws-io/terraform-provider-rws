@@ -21,7 +21,7 @@ var advice = map[string]string{
 	client.CodeUnreachable: "The API is up, but what does its work does not answer. Try again later.",
 }
 
-var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "power"}
+var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "tenant_keys", "power"}
 
 // say adds an error of the API, at the attribute it names.
 func say(diags *diag.Diagnostics, summary string, err error) {

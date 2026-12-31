@@ -27,6 +27,9 @@ type listedVM struct {
 	Address types.String `tfsdk:"address"`
 	User    types.String `tfsdk:"user"`
 	Node    types.String `tfsdk:"node"`
+
+	SSHPublicKey types.String `tfsdk:"ssh_public_key"`
+	TenantKeys   types.Bool   `tfsdk:"tenant_keys"`
 }
 
 func (d *vmsDataSource) Metadata(_ context.Context, _ datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -54,6 +57,10 @@ func (d *vmsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, re
 					"address": text("Its address in the tenant's network."),
 					"user":    text("The user to log in as."),
 					"node":    text("The machine it runs on."),
+
+					"ssh_public_key": text("The public ssh key it was made with for itself alone; null when it has none, or the API does not say."),
+					"tenant_keys": schema.BoolAttribute{Computed: true,
+						MarkdownDescription: "Whether it was made with the tenant's ssh keys; null when the API does not say."},
 				}},
 			},
 		},
@@ -74,11 +81,16 @@ func (d *vmsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp
 	}
 	m := vmsModel{VMs: []listedVM{}}
 	for _, v := range vms {
-		m.VMs = append(m.VMs, listedVM{
+		l := listedVM{
 			Name: types.StringValue(v.Name), Status: types.StringValue(v.Status), Power: types.StringValue(v.Power),
 			Image: types.StringValue(v.Image), Cores: types.Int64Value(v.Cores), Memory: types.StringValue(v.Memory), Disk: types.StringValue(v.Disk),
 			Address: types.StringPointerValue(v.Address), User: types.StringPointerValue(v.User), Node: types.StringPointerValue(v.Node),
-		})
+			TenantKeys: types.BoolPointerValue(v.TenantKeys),
+		}
+		if v.SSHPublicKey.Text != "" {
+			l.SSHPublicKey = types.StringValue(v.SSHPublicKey.Text)
+		}
+		m.VMs = append(m.VMs, l)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }

@@ -18,6 +18,21 @@ type VM struct {
 	Address *string `json:"address"`
 	User    *string `json:"user"`
 	Node    *string `json:"node"`
+	// whether the tenant's keys log in to it; nil from an API that does not say
+	TenantKeys   *bool  `json:"tenant_keys"`
+	SSHPublicKey OwnKey `json:"ssh_public_key"`
+}
+
+// OwnKey is a VM's own public ssh key. An API that says it has none differs from one that does not say.
+type OwnKey struct {
+	Said bool
+	Text string // empty: none
+}
+
+// UnmarshalJSON is called for a null too, and not for a field that is not there.
+func (k *OwnKey) UnmarshalJSON(b []byte) error {
+	k.Said = true
+	return json.Unmarshal(b, &k.Text)
 }
 
 // NewVM asks for a VM.
@@ -28,6 +43,7 @@ type NewVM struct {
 	Memory       string `json:"memory"`
 	Disk         string `json:"disk"`
 	SSHPublicKey string `json:"ssh_public_key,omitempty"`
+	TenantKeys   bool   `json:"tenant_keys,omitempty"`
 }
 
 // VMPatch is what to change of a VM; what is empty stays.

@@ -142,4 +142,25 @@ func TestRead(t *testing.T) {
 	if m.Image.ValueString() != "debian-12" || m.Memory.ValueString() != "2G" {
 		t.Error("what differs is taken over:", m.Image, m.Memory)
 	}
+	if !m.TenantKeys.IsNull() || !m.SSHPublicKey.IsNull() {
+		t.Error("the API did not say who logs in:", m.TenantKeys, m.SSHPublicKey)
+	}
+	yes := true
+	vm.TenantKeys, vm.SSHPublicKey = &yes, client.OwnKey{Said: true, Text: "ssh-ed25519 AAAA"}
+	m.read(vm)
+	if !m.TenantKeys.ValueBool() || m.SSHPublicKey.ValueString() != "ssh-ed25519 AAAA" {
+		t.Error("what it says is taken over:", m.TenantKeys, m.SSHPublicKey)
+	}
+	vm.TenantKeys, vm.SSHPublicKey = nil, client.OwnKey{Said: true}
+	m.read(vm)
+	if !m.TenantKeys.ValueBool() || m.SSHPublicKey.IsNull() {
+		t.Error("what is known stays:", m.TenantKeys, m.SSHPublicKey)
+	}
+}
+
+func TestSameKey(t *testing.T) {
+	const a = "ssh-ed25519 AAAA me"
+	if !sameKey(a, " ssh-ed25519  AAAA\n") || sameKey(a, "ssh-ed25519 AAAB me") || sameKey(a, "ssh-rsa AAAA me") || sameKey("", "") {
+		t.Error("a key is its kind and its text")
+	}
 }

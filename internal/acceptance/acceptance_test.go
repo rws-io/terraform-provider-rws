@@ -182,20 +182,25 @@ func vm(name, rest string) string {
 	return fmt.Sprintf("resource \"rws_vm\" \"demo\" {\n  name = %q\n%s\n}\n", name, rest)
 }
 
-const small = `
+// bare says of nobody that they log in, which is refused for a new VM
+const bare = `
   image  = "debian-13"
   cores  = 1
   memory = "1024M"
   disk   = "10G"
 `
 
+const small = bare + "  tenant_keys = true\n"
+
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA test"
+
+const withKey = "\n ssh_public_key = \"" + key + "\"\n"
 
 // All that are there are listed, one that this configuration did not make too, and nothing is to change
 func TestVMs(t *testing.T) {
 	const list = `
 data "rws_vms" "all" {}
-output "list" { value = join(" ", [for v in data.rws_vms.all.vms : "${v.name}=${v.status}/${v.cores}/${v.memory}/${v.address}/${v.user}"]) }
+output "list" { value = join(" ", [for v in data.rws_vms.all.vms : "${v.name}=${v.status}/${v.cores}/${v.memory}/${v.address}/${v.user}/${v.tenant_keys}/${v.ssh_public_key == null ? "none" : v.ssh_public_key}"]) }
 output "count" { value = "there are ${length(data.rws_vms.all.vms)}" }
 `
 	p := newPlace(t)
@@ -206,16 +211,29 @@ output "count" { value = "there are ${length(data.rws_vms.all.vms)}" }
 	p.write(vm("demo", small))
 	p.apply()
 	p.write(vm("demo", small) + list)
-	if out := p.apply(); !strings.Contains(out, "there are 1") || !strings.Contains(out, "demo=running/1/1024M/10.0.0.10/debian") {
+	if out := p.apply(); !strings.Contains(out, "there are 1") || !strings.Contains(out, "demo=running/1/1024M/10.0.0.10/debian/true/none") {
 		t.Fatal(out)
 	}
 	p.empty()
+	p.write(vm("demo", bare+withKey) + list)
+	p.apply()
+	if out := p.apply(); !strings.Contains(out, "/debian/false/"+key) {
+		t.Fatal(out)
+	}
+	p.fake.Lock()
+	p.fake.Silent = true
+	p.fake.Unlock()
+	p.write("output \"unsaid\" { value = data.rws_vms.all.vms[0].tenant_keys == null && data.rws_vms.all.vms[0].ssh_public_key == null }\ndata \"rws_vms\" \"all\" {}\n" +
+		vm("demo", bare+withKey))
+	if out := p.apply(); !strings.Contains(out, "unsaid = true") {
+		t.Fatal(out)
+	}
 }
 
 func TestLife(t *testing.T) {
 	p := newPlace(t)
 	p.fake.Dated = true
-	p.write(vm("demo", small+"\n ssh_public_key = \""+key+"\\n\"") + `
+	p.write(vm("demo", bare+"\n ssh_public_key = \""+key+"\\n\"") + `
 data "rws_images" "all" {}
 data "rws_tenant" "me" {}
 output "found" { value = "${data.rws_images.all.images[1].latest} ${data.rws_tenant.me.tenant} ${data.rws_tenant.me.quota[1].limit} ${data.rws_tenant.me.network.cidr}" }
@@ -234,7 +252,7 @@ output "found" { value = "${data.rws_images.all.images[1].latest} ${data.rws_ten
 	}
 
 	// other ways to write the same
-	p.write(vm("demo", strings.Replace(small, "1024M", "1G", 1)+"\n ssh_public_key = \""+key+"\""))
+	p.write(vm("demo", strings.Replace(bare, "1024M", "1G", 1)+"\n ssh_public_key = \""+strings.Replace(key, "test", "another comment", 1)+"\""))
 	p.ok("apply", "-auto-approve", "-refresh=false") // drops the output
 	p.empty()
 	if n := p.fake.Count("PATCH", ""); n != 0 {
@@ -317,8 +335,6 @@ func TestImport(t *testing.T) {
 	p.ok("state", "rm", "rws_vm.demo")
 	p.fails("tofu import rws_vm.<label> demo", "apply", "-auto-approve") // the name is taken
 	p.ok("import", "rws_vm.demo", "demo")
-	p.plans("0 to add, 1 to change, 0 to destroy") // only the key is noted
-	p.apply()
 	p.empty()
 	if v := p.fake.Get("demo"); v.Made != 1 || p.fake.Count("PATCH", "") != 0 {
 		t.Fatalf("%+v", v)
@@ -329,6 +345,209 @@ func TestImport(t *testing.T) {
 	p.empty()
 	p.ok("state", "rm", "rws_vm.demo")
 	p.fails("non-existent remote object", "import", "rws_vm.demo", "nobody")
+}
+
+// An API that does not say who logs in: what the files say is noted, and is no reason to make a VM anew.
+func TestAnAPIThatDoesNotSayTheKeys(t *testing.T) {
+	p := newPlace(t)
+	p.fake.Silent = true
+	p.write(vm("demo", bare+withKey))
+	p.apply()
+	p.empty()
+	p.ok("state", "rm", "rws_vm.demo")
+	p.ok("import", "rws_vm.demo", "demo")
+	p.plans("is not checked")
+	p.plans("0 to add, 1 to change, 0 to destroy")
+	p.apply()
+	p.empty()
+	if p.vm()["ssh_public_key"] != key {
+		t.Fatal(p.vm())
+	}
+	p.write(vm("demo", bare+strings.Replace(withKey, "IA test", "IB test", 1)))
+	p.plans("forces replacement")
+
+	p.ok("state", "rm", "rws_vm.demo")
+	p.write(vm("demo", bare))
+	p.ok("import", "rws_vm.demo", "demo")
+	p.empty()
+	p.write(vm("demo", small))
+	p.plans("0 to add, 1 to change, 0 to destroy")
+	p.apply()
+	p.empty()
+	if v := p.fake.Get("demo"); v.Made != 1 || p.fake.Count("PATCH", "") != 0 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestNobodyCouldLogIn(t *testing.T) {
+	const nobody = "Nobody could log in to the VM"
+	p := newPlace(t)
+	p.write(vm("demo", bare))
+	p.fails(nobody, "plan")
+	p.write(vm("demo", bare+"\n tenant_keys = false"))
+	p.fails(nobody, "plan")
+	p.write(vm("demo", small))
+	p.apply()
+	p.write(vm("demo", bare)) // left out, it keeps them
+	p.empty()
+	p.write(vm("demo2", bare)) // but a new VM has none
+	p.fails(nobody, "plan")
+	p.write(vm("demo", bare+"\n tenant_keys = false"))
+	p.fails(nobody, "apply", "-auto-approve")
+	if v := p.fake.Get("demo"); v == nil || v.Made != 1 || p.fake.Count("DELETE", "") != 0 {
+		t.Fatalf("it was destroyed first: %+v", v)
+	}
+	// a key that is known only once something else is made
+	p.write("resource \"terraform_data\" \"key\" { input = \"" + key + "\" }\n" +
+		"resource \"rws_vm\" \"late\" {\n name = \"late\"\n" + bare + " ssh_public_key = terraform_data.key.output\n}\n" + vm("demo", bare))
+	p.apply()
+	p.empty()
+	if v := p.fake.Get("late"); v == nil || v.SSHKey != key || v.TenantKeys {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestWhoLogsIn(t *testing.T) {
+	p := newPlace(t)
+	p.write(vm("demo", bare+withKey))
+	p.apply()
+	p.empty()
+	p.fake.Lock()
+	for _, r := range p.fake.Requests {
+		if r.Method == "POST" && strings.Contains(r.Body, "tenant_keys") {
+			t.Error("tenant_keys was sent:", r.Body)
+		}
+	}
+	p.fake.Unlock()
+	if p.vm()["tenant_keys"] != false {
+		t.Fatal(p.vm())
+	}
+	p.write(vm("demo", bare)) // left out, it keeps its key
+	p.empty()
+	p.write(vm("demo", bare+withKey+" tenant_keys = false"))
+	p.empty()
+	p.write(vm("demo", small+withKey))
+	p.plans("forces replacement")
+	p.apply()
+	p.empty()
+	p.write(vm("demo", bare+withKey+" tenant_keys = false"))
+	p.plans("1 to add, 0 to change, 1 to destroy")
+	p.apply()
+	p.empty()
+	if v := p.fake.Get("demo"); v.Made != 3 || v.TenantKeys || v.SSHKey != key {
+		t.Fatalf("%+v", v)
+	}
+	p.write(vm("demo", small)) // the tenant's in place of its own
+	p.apply()
+	p.empty()
+	if v := p.fake.Get("demo"); v.Made != 4 || !v.TenantKeys || v.SSHKey != "" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestImportKeepsWhoLogsIn(t *testing.T) {
+	p := newPlace(t)
+	p.fake.Dated = true
+	p.write(vm("demo", small+withKey))
+	p.apply()
+	p.ok("state", "rm", "rws_vm.demo")
+	p.write(vm("demo", bare))
+	p.ok("import", "rws_vm.demo", "demo")
+	p.empty()
+	if v := p.vm(); v["tenant_keys"] != true || v["ssh_public_key"] != key {
+		t.Fatal(v)
+	}
+	p.write(vm("demo", strings.Replace(bare, "= 1\n", "= 2\n", 1)))
+	p.plans("0 to add, 1 to change, 0 to destroy")
+	p.apply()
+	p.empty()
+	p.write(vm("demo", bare+strings.Replace(withKey, "IA test", "IB test", 1)))
+	p.plans("forces replacement") // the API said that it is another
+	if v := p.fake.Get("demo"); v.Made != 1 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestGeneratedConfiguration(t *testing.T) {
+	for what, body := range map[string]string{"the tenant's": small, "its own": bare + withKey, "both": small + withKey} {
+		p := newPlace(t)
+		p.fake.Dated = true
+		p.write(vm("demo", body))
+		p.apply()
+		p.ok("state", "rm", "rws_vm.demo")
+		p.write("import {\n  to = rws_vm.demo\n  id = \"demo\"\n}\n")
+		if out := p.ok("plan", "-generate-config-out=made.tf"); !strings.Contains(out, "1 to import, 0 to add, 0 to change, 0 to destroy") {
+			t.Fatal(what, out)
+		}
+		p.apply()
+		p.write("")
+		p.empty()
+		if v := p.fake.Get("demo"); v.Made != 1 {
+			t.Fatalf("%s: %+v", what, v)
+		}
+		// it is good for a new VM too
+		p.fake.Remove("demo")
+		p.apply()
+		p.empty()
+		if v := p.fake.Get("demo"); v.TenantKeys != strings.Contains(body, "tenant_keys") || (v.SSHKey != "") != strings.Contains(body, "ssh_public_key") {
+			t.Fatalf("%s: %+v", what, v)
+		}
+	}
+}
+
+// age makes the state one of 0.1.0, which has no tenant_keys, or one that has it as null.
+func (p *place) age(null bool) {
+	p.t.Helper()
+	text, err := os.ReadFile(filepath.Join(p.dir, "terraform.tfstate"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal(text, &s); err != nil {
+		p.t.Fatal(err)
+	}
+	a := s["resources"].([]any)[0].(map[string]any)["instances"].([]any)[0].(map[string]any)["attributes"].(map[string]any)
+	delete(a, "tenant_keys")
+	if null {
+		a["tenant_keys"] = nil
+	}
+	if text, err = json.Marshal(s); err != nil {
+		p.t.Fatal(err)
+	}
+	p.file("terraform.tfstate", string(text))
+}
+
+func TestAStateOfAnOlderVersion(t *testing.T) {
+	p := newPlace(t)
+	p.write(vm("demo", small+withKey))
+	p.apply()
+	for _, null := range []bool{false, true} {
+		for _, silent := range []bool{false, true} {
+			p.fake.Lock()
+			p.fake.Silent = silent
+			p.fake.Unlock()
+			for _, body := range []string{bare + withKey, small + withKey, bare} {
+				p.write(vm("demo", body))
+				for _, refresh := range []string{"-refresh=true", "-refresh=false"} {
+					p.age(null)
+					out, code := p.run("plan", refresh)
+					if code != 0 || strings.Contains(out, "replace") || strings.Contains(out, "to destroy") && !strings.Contains(out, "0 to destroy") {
+						t.Fatalf("null %v, silent %v, %s: exit %d\n%s%s", null, silent, refresh, code, body, out)
+					}
+				}
+				p.apply()
+				p.empty()
+			}
+			p.write(vm("demo", bare+withKey))
+			p.age(null)
+			p.empty()
+			p.write(vm("demo", small+withKey))
+			p.apply() // so that the state has it again
+		}
+	}
+	if v := p.fake.Get("demo"); v.Made != 1 || p.fake.Count("PATCH", "") != 0 {
+		t.Fatalf("%+v", v)
+	}
 }
 
 func TestRemovedOutside(t *testing.T) {
