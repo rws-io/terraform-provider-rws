@@ -191,6 +191,27 @@ const small = `
 
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA test"
 
+// All that are there are listed, one that this configuration did not make too, and nothing is to change
+func TestVMs(t *testing.T) {
+	const list = `
+data "rws_vms" "all" {}
+output "list" { value = join(" ", [for v in data.rws_vms.all.vms : "${v.name}=${v.status}/${v.cores}/${v.memory}/${v.address}/${v.user}"]) }
+output "count" { value = "there are ${length(data.rws_vms.all.vms)}" }
+`
+	p := newPlace(t)
+	p.write(list)
+	if out := p.apply(); !strings.Contains(out, "there are 0") {
+		t.Fatal(out)
+	}
+	p.write(vm("demo", small))
+	p.apply()
+	p.write(vm("demo", small) + list)
+	if out := p.apply(); !strings.Contains(out, "there are 1") || !strings.Contains(out, "demo=running/1/1024M/10.0.0.10/debian") {
+		t.Fatal(out)
+	}
+	p.empty()
+}
+
 func TestLife(t *testing.T) {
 	p := newPlace(t)
 	p.fake.Dated = true

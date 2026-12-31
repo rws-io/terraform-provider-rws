@@ -4,7 +4,7 @@ The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, over 
 
 - [The provider](docs/index.md)
 - Resource [`rws_vm`](docs/resources/vm.md)
-- Data sources [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
+- Data sources [`rws_vms`](docs/data-sources/vms.md), [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
 
 It is on no registry yet. Install it from this repository.
 

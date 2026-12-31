@@ -137,6 +137,15 @@ func (c *Client) Images(ctx context.Context) ([]Image, error) {
 	return a.Images, err
 }
 
+// VMs are the tenant's, all of them.
+func (c *Client) VMs(ctx context.Context) ([]VM, error) {
+	var a struct {
+		VMs []VM `json:"vms"`
+	}
+	_, err := c.do(ctx, http.MethodGet, "/vms", "", nil, only(http.StatusOK, &a))
+	return a.VMs, err
+}
+
 // VM is one VM by its name.
 func (c *Client) VM(ctx context.Context, name string) (*VM, error) {
 	var v VM

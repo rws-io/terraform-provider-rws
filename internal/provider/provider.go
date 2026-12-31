@@ -119,6 +119,7 @@ func (p *rwsProvider) DataSources(context.Context) []func() datasource.DataSourc
 	return []func() datasource.DataSource{
 		func() datasource.DataSource { return &imagesDataSource{} },
 		func() datasource.DataSource { return &tenantDataSource{} },
+		func() datasource.DataSource { return &vmsDataSource{} },
 	}
 }
 
