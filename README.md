@@ -8,18 +8,38 @@ The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, over 
 
 ## Install
 
-Nothing to build: OpenTofu downloads the compiled provider on `tofu init`. Your configuration only names it:
+Nothing to build: each [release](https://github.com/rws-io/terraform-provider-rws/releases) has the compiled provider
+for macOS, Linux and Windows, on amd64 and arm64. It is not in OpenTofu's registry yet, so download it once into a
+directory of your own, a local mirror, and tell OpenTofu to look there.
 
-    terraform {
-      required_providers {
-        rws = { source = "rws-io/rws" }
+Download it, with your version and platform (`darwin` is macOS):
+
+    version=0.2.0 platform=darwin_arm64
+    mirror="$HOME/.local/share/tofu/mirror"
+
+    mkdir -p "$mirror/registry.opentofu.org/rws-io/rws"
+    cd "$mirror/registry.opentofu.org/rws-io/rws"
+    release="https://github.com/rws-io/terraform-provider-rws/releases/download/v$version"
+    curl -fLO "$release/terraform-provider-rws_${version}_$platform.zip"
+    curl -fLO "$release/terraform-provider-rws_${version}_SHA256SUMS"
+    shasum -a 256 --ignore-missing -c "terraform-provider-rws_${version}_SHA256SUMS"
+
+The last line says `OK`. Leave the zip as it is: OpenTofu reads it packed. The releases are not signed yet.
+
+Then, in `~/.tofurc` (Windows: `tofu.rc` in `%APPDATA%`), with the path in full, as `~` is not read there:
+
+    provider_installation {
+      filesystem_mirror {
+        path    = "/home/me/.local/share/tofu/mirror"
+        include = ["registry.opentofu.org/rws-io/*"]
+      }
+      direct {
+        exclude = ["registry.opentofu.org/rws-io/*"]
       }
     }
 
-Then `tofu init`. Each release has it for macOS, Linux and Windows, on amd64 and arm64.
-
-The provider is not in OpenTofu's registry yet, and `tofu init` does not find it before it is. To try it until then,
-see [Development](#development).
+Now `tofu init` finds `rws-io/rws`, and every other provider where it always did. For a newer version, download its zip
+into the same directory and run `tofu init -upgrade`.
 
 ## Use
 
@@ -92,10 +112,8 @@ the provider is built again from other source under the same version, `tofu init
 
 ### From a release's files
 
-The same mirror, with nothing to build: download a release's zips and its `SHA256SUMS` from GitHub into a directory.
-This checks them and puts them in the mirror as they are:
-
-    scripts/release-mirror DOWNLOADS ~/.local/share/tofu/mirror
+`scripts/release-mirror DOWNLOADS DIRECTORY` does the download's part of [Install](#install) for every platform at once,
+and for Terraform too: it checks a release's zips against their `SHA256SUMS` and puts them in the mirror.
 
 ### Without installing
 
