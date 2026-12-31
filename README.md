@@ -6,42 +6,18 @@ The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, over 
 - Resource [`rws_vm`](docs/resources/vm.md)
 - Data sources [`rws_vms`](docs/data-sources/vms.md), [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
 
-It is on no registry yet. Install it from this repository.
-
 ## Install
 
-Go 1.27 and OpenTofu are needed. Build it into a directory of your own, a local mirror:
+Nothing to build: OpenTofu downloads the compiled provider on `tofu init`. Your configuration only names it:
 
-    scripts/install-local ~/.local/share/tofu/mirror
-
-Then tell OpenTofu about the mirror, in `~/.tofurc`, or in any file that `TF_CLI_CONFIG_FILE` names:
-
-    provider_installation {
-      filesystem_mirror {
-        path    = "/home/me/.local/share/tofu/mirror"
-        include = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
-      }
-      direct {
-        exclude = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
+    terraform {
+      required_providers {
+        rws = { source = "rws-io/rws" }
       }
     }
 
-The path is written in full: `~` is not read there. After `tofu init`, the lock file holds the hash of the build. When
-the provider is built again from other source under the same version, `tofu init` refuses it: delete the
-`rws-io/rws` block from `.terraform.lock.hcl` and init again.
-
-### While working on the provider
-
-`dev_overrides` takes the built file from a directory, with no version, lock file or `tofu init`:
-
-    go build -o bin/ .
-
-    provider_installation {
-      dev_overrides {
-        "rws-io/rws" = "/path/to/terraform-provider-rws/bin"
-      }
-      direct {}
-    }
+The first release is being prepared, and the provider is not in OpenTofu's registry before that. To try it
+until then, see [Development](#development).
 
 ## Use
 
@@ -83,7 +59,46 @@ Then:
     tofu plan      # no changes
     tofu destroy
 
-## Test
+## Development
+
+This is for work on the provider itself. To use it, see [Install](#install).
+
+### Build and install it locally
+
+Go 1.27 and OpenTofu are needed. Build it into a directory of your own, a local mirror:
+
+    scripts/install-local ~/.local/share/tofu/mirror
+
+Then tell OpenTofu about the mirror, in `~/.tofurc`, or in any file that `TF_CLI_CONFIG_FILE` names:
+
+    provider_installation {
+      filesystem_mirror {
+        path    = "/home/me/.local/share/tofu/mirror"
+        include = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
+      }
+      direct {
+        exclude = ["registry.opentofu.org/rws-io/*", "registry.terraform.io/rws-io/*"]
+      }
+    }
+
+The path is written in full: `~` is not read there. After `tofu init`, the lock file holds the hash of the build. When
+the provider is built again from other source under the same version, `tofu init` refuses it: delete the
+`rws-io/rws` block from `.terraform.lock.hcl` and init again.
+
+### Without installing
+
+`dev_overrides` takes the built file from a directory, with no version, lock file or `tofu init`:
+
+    go build -o bin/ .
+
+    provider_installation {
+      dev_overrides {
+        "rws-io/rws" = "/path/to/terraform-provider-rws/bin"
+      }
+      direct {}
+    }
+
+### Test
 
     go test ./...                    # without tofu
     TF_ACC=1 go test ./...           # with a real tofu, against a fake of the API
