@@ -17,7 +17,7 @@ terraform {
   required_providers {
     rws = {
       source  = "rws-io/rws"
-      version = "~> 0.4"
+      version = "~> 0.5"
     }
   }
 }
@@ -47,8 +47,8 @@ the same addresses when it is looked up. Redirects are not followed.
 ## Sites that do not have everything
 
 `rws_public_address`, `rws_security_group` and what goes with them at a VM, `rws_bucket` with its keys, `rws_image`, and
-`rws_dns_zone` with its records need a site that has them. At another one the
-plan warns, and the apply refuses them; everything else works. [`rws_tenant`](data-sources/tenant.md) lists what a site has, in `features`.
+`rws_dns_zone` with its records need a site that has them. At another one the plan warns, and the apply refuses them;
+everything else works. [`rws_tenant`](data-sources/tenant.md) lists what a site has, in `features`.
 
 ## Several VMs at once
 

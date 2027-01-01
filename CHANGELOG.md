@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 Images of your own, and DNS, at the sites that have them. The files of 0.4.0 go on working as they are.
 

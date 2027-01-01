@@ -2,7 +2,7 @@ terraform {
   required_providers {
     rws = {
       source  = "rws-io/rws"
-      version = "~> 0.4"
+      version = "~> 0.5"
     }
   }
 }
