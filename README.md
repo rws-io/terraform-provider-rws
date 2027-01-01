@@ -18,7 +18,7 @@ directory of your own, a local mirror, and tell OpenTofu to look there.
 
 Download it, with your version and platform (`darwin` is macOS):
 
-    version=0.3.0 platform=darwin_arm64
+    version=0.4.0 platform=darwin_arm64
     mirror="$HOME/.local/share/tofu/mirror"
 
     mkdir -p "$mirror/registry.opentofu.org/rws-io/rws"
@@ -59,7 +59,7 @@ Make an access key on the tenant's page of the RWS console. Its secret is shown 
       required_providers {
         rws = {
           source  = "rws-io/rws"
-          version = "~> 0.3"
+          version = "~> 0.4"
         }
       }
     }
