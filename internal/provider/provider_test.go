@@ -199,3 +199,32 @@ func TestSameKey(t *testing.T) {
 		t.Error("a key is its kind and its text")
 	}
 }
+
+func TestDNSText(t *testing.T) {
+	for _, c := range [][3]string{
+		{"A", " 192.0.2.1 ", "192.0.2.1"}, {"AAAA", "2001:DB8:0:0::1", "2001:db8::1"}, {"CNAME", "Web.Example.com.", "web.example.com"},
+		{"MX", "010  Mail.example.com.", "10 mail.example.com"}, {"SRV", "0 5 443 a.example.com", "0 5 443 a.example.com"}, {"TXT", ` V="x" `, ` V="x" `},
+		{"A", "192.0.2.01", ""}, {"A", "::1", ""}, {"AAAA", "fe80::1%en0", ""}, {"CNAME", "web", ""}, {"CNAME", "a..example.com", ""},
+		{"MX", "mail.example.com", ""}, {"MX", "65536 a.example.com", ""}, {"SRV", "1 2 a.example.com", ""}, {"TXT", "", ""}, {"TXT", "é", ""}, {"NS", "a.example.com", ""},
+		{"TXT", strings.Repeat("x", 2049), ""},
+	} {
+		if v, err := dnsValue(c[0], c[1]); v != c[2] && err == nil || (err != nil) != (c[2] == "") {
+			t.Errorf("%s %q: %q %v", c[0], c[1], v, err)
+		}
+	}
+	for s, want := range map[string]string{"www": "www", "WWW.acme.example.com.": "www", "acme.example.com": "@", "@": "@", "*.dev": "*.dev", "notacme.example.com": "notacme.example.com"} {
+		if n := nameIn("Acme.example.com.", s); n != want {
+			t.Errorf("%q is %q", s, n)
+		}
+	}
+	for s, good := range map[string]bool{"@": true, "*": true, "*.dev": true, "_acme-challenge.www": true, "www": true, "": false, "a b": false, "a.*": false, "-a": false, "a..b": false} {
+		if validRecordName(s) != good {
+			t.Errorf("name %q", s)
+		}
+	}
+	for s, good := range map[string]bool{"acme.example.com": true, "Acme.example.com.": true, "com": false, "_a.example.com": false, "": false, "a b.com": false} {
+		if validZone(s) != good {
+			t.Errorf("zone %q", s)
+		}
+	}
+}

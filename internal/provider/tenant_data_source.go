@@ -20,6 +20,7 @@ type tenantModel struct {
 	Network *networkModel `tfsdk:"network"`
 
 	Features []types.String `tfsdk:"features"`
+	Domains  []types.String `tfsdk:"domains"`
 }
 
 type quotaModel struct {
@@ -58,7 +59,11 @@ func (d *tenantDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 			},
 			"features": schema.ListAttribute{
 				Computed: true, ElementType: types.StringType,
-				MarkdownDescription: "What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own).",
+				MarkdownDescription: "What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own), `dns`.",
+			},
+			"domains": schema.ListAttribute{
+				Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "The domains that the operator gave the tenant: its DNS zones are these, or names in them.",
 			},
 			"network": schema.SingleNestedAttribute{
 				Computed:            true,
@@ -86,7 +91,7 @@ func (d *tenantDataSource) Read(ctx context.Context, _ datasource.ReadRequest, r
 	}
 	m := tenantModel{
 		Tenant: types.StringValue(t.Tenant), Site: types.StringValue(t.Site), Status: types.StringPointerValue(t.Status),
-		Quota: []quotaModel{}, Features: texts(t.Features),
+		Quota: []quotaModel{}, Features: texts(t.Features), Domains: texts(t.Domains),
 	}
 	for _, q := range t.Quota {
 		m.Quota = append(m.Quota, quotaModel{types.StringValue(q.Name),

@@ -32,10 +32,11 @@ output "quota" {
 - `network` (Attributes) The tenant's network.
   - `cidr` (String) Its range of addresses.
   - `gateway` (String) The address of its router.
-- `features` (List of String) What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own).
+- `features` (List of String) What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own), `dns`.
+- `domains` (List of String) The domains that the operator gave the tenant: its DNS zones are these, or names in them.
 
-`images` is not there when RWS cannot tell yet, as for a tenant without a VM: [`rws_image`](../resources/image.md) is
-tried all the same.
+`dns` is not there either while the DNS server is down. Nor is `images` when RWS cannot tell yet, as for a tenant without
+a VM: [`rws_image`](../resources/image.md) is tried all the same.
 
 ## The quota beside a change
 

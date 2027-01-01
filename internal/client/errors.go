@@ -17,14 +17,15 @@ const (
 	CodeOtherChanges = "other_changes"
 	CodeInvalid      = "invalid"
 	CodeOverQuota    = "over_quota"
-	CodeUnsupported  = "unsupported"
+	CodeUnsupported  = "unsupported" // from an older RWS also a DNS server that is down
 	CodeExhausted    = "exhausted"   // the site has no free public address, or not so much storage
 	CodeUnconfirmed  = "unconfirmed" // it is done and kept, but a router may not have it yet
-	CodeNotEmpty     = "not_empty"   // a bucket with objects in it
+	CodeNotEmpty     = "not_empty"   // a bucket with objects in it, a zone with records
 	CodeTooMany      = "too_many"
 	CodeRefused      = "refused"
 	CodeUnreachable  = "unreachable"
-	CodeFailed       = "failed" // a fault in the console itself
+	CodeUnavailable  = "unavailable" // the site has it, and it does not answer now: its DNS server, its storage of images
+	CodeFailed       = "failed"      // a fault in the console itself
 )
 
 // Error is what the API answered when it did not do what was asked.

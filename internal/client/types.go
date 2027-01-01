@@ -129,6 +129,7 @@ const (
 	FeaturePublicAddresses = "public_addresses"
 	FeatureSecurityGroups  = "security_groups"
 	FeatureBuckets         = "buckets"
+	FeatureDNS             = "dns"    // not there either while the DNS server is down
 	FeatureImages          = "images" // the site keeps tenants' own; not there either when RWS cannot tell, as with a tenant without VMs
 )
 
@@ -175,6 +176,28 @@ type Image struct {
 // ImageOwn is the kind of an image that the tenant saved.
 const ImageOwn = "own"
 
+// DNSZone is a domain whose names the tenant gives out.
+type DNSZone struct {
+	Name        string   `json:"name"`
+	Server      string   `json:"server"` // the address that answers for it
+	Nameservers []string `json:"nameservers"`
+}
+
+// DNSRecord is all the values of one name and type.
+type DNSRecord struct {
+	Zone string `json:"zone"`
+	Name string `json:"name"` // in the zone; @ is the zone itself
+	Type string `json:"type"`
+	FQDN string `json:"fqdn"`
+	DNSSettings
+}
+
+// DNSSettings are those of a record that can change.
+type DNSSettings struct {
+	TTL    int64    `json:"ttl"`
+	Values []string `json:"values"` // a set
+}
+
 // Scalar is a number or a text, kept as a text: a quota counts cores and says memory as 2G.
 type Scalar string
 
@@ -216,6 +239,8 @@ type Tenant struct {
 	Status  *string  `json:"status"`
 	Quota   []Quota  `json:"quota"`
 	Network *Network `json:"network"`
+	// The domains that its DNS zones can be in
+	Domains []string `json:"domains"`
 	// nil from an API that does not say
 	Features []string `json:"features"`
 }

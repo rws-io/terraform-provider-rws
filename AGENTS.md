@@ -3,7 +3,7 @@
 The OpenTofu provider for RWS. README.md says how it is built, installed and tested; docs/ is what users read.
 
 - **It speaks to the RWS API alone** (`/api/v1` of the console), never to ctm. The contract is in the item rws-siy7 of
-  RWS's document store, and in the console's docs/api.md, docs/buckets.md and docs/images.md. `internal/fakeapi` answers it for tests:
+  RWS's document store, and in the console's docs/api.md, docs/buckets.md, docs/images.md and docs/dns.md. `internal/fakeapi` answers it for tests:
   change it only when the contract changes.
 - **`internal/client`** is the API: retries, turns, the endpoint's rules. **`internal/provider`** is what OpenTofu sees.
 - **The secret key** is in no log, error or state. Never log a header or a body. Redirects are not followed.
@@ -24,7 +24,9 @@ The OpenTofu provider for RWS. README.md says how it is built, installed and tes
   the state with a warning (`making.keeps`); only one that failed and is not there is an error. The first `vm` written for an
   imported image is believed.
 - **The site may keep images although `features` does not say so** (a tenant without VMs): a plan warns only when the VM is
-  there, and the API has the last word.
+  there, and the API has the last word. **DNS that is down is said as no DNS**, or in a code of its own: show its words, and
+  never read either as "gone".
+- **DNS is compared as RWS writes it** (`dns_text.go`), and kept as the files write it.
 - **Two of the tenant's own images are two**, also when their names differ in a date only (`ownImage`).
 - **An interrupted create is a warning**, so that the VM is not marked to be made anew.
 - **RWS makes a VM known only a while after it accepts it.** The change's id stays in the private state until its end is

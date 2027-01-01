@@ -2,13 +2,15 @@
 
 ## Unreleased
 
-Images of your own, at the sites that have them. The files of 0.4.0 go on working as they are.
+Images of your own, and DNS, at the sites that have them. The files of 0.4.0 go on working as they are.
 
 - New `rws_image`: the disk of one of your VMs, saved to make others from: `image = rws_image.base.name`. **The VM is shut
   down for it and started again**, which the plan says. What programs keep in files goes along, their secrets too.
 - `rws_vm` says in the plan when its disk is smaller than its image's.
-- `rws_images` has the `kind`, `disk`, `size` and `created_at` of each image, your own among them. `rws_tenant`
-  says `images` in `features`. An output of all of either shows these once.
+- New `rws_dns_zone` and `rws_dns_record`: names of your own, in a domain that the operator gave you, answered in the
+  site's network. Types A, AAAA, CNAME, MX, SRV and TXT.
+- `rws_images` has the `kind`, `disk`, `size` and `created_at` of each image, your own among them. `rws_tenant` has `domains`,
+  and says `images` and `dns` in `features`. An output of all of either shows these once.
 
 ## 0.4.0
 

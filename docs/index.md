@@ -1,12 +1,12 @@
 ---
 page_title: "RWS Provider"
 description: |-
-  Virtual machines at RWS, their images, public addresses and security groups, and buckets, for the one tenant and site that the access key is of.
+  Virtual machines at RWS, their images, public addresses and security groups, buckets and DNS, for the one tenant and site that the access key is of.
 ---
 
 # RWS Provider
 
-Virtual machines at RWS, their images, public addresses and security groups, and buckets, for the one tenant and site that the access key is of.
+Virtual machines at RWS, their images, public addresses and security groups, buckets and DNS, for the one tenant and site that the access key is of.
 
 An access key is made on the tenant's page of the RWS console. Its secret is shown once.
 
@@ -46,8 +46,8 @@ the same addresses when it is looked up. Redirects are not followed.
 
 ## Sites that do not have everything
 
-`rws_public_address`, `rws_security_group` and what goes with them at a VM, `rws_bucket` with its keys, and
-`rws_image` need a site that has them. At another one the
+`rws_public_address`, `rws_security_group` and what goes with them at a VM, `rws_bucket` with its keys, `rws_image`, and
+`rws_dns_zone` with its records need a site that has them. At another one the
 plan warns, and the apply refuses them; everything else works. [`rws_tenant`](data-sources/tenant.md) lists what a site has, in `features`.
 
 ## Several VMs at once

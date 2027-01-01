@@ -33,6 +33,29 @@ func originValidator() validator.String {
 		"an origin, such as https://app.example.com, with no path and no slash at its end, or *")
 }
 
+// formValidator: a text that a function knows.
+type formValidator struct {
+	what  string
+	valid func(string) bool
+}
+
+func (v formValidator) Description(context.Context) string         { return v.what }
+func (v formValidator) MarkdownDescription(context.Context) string { return v.what }
+
+func (v formValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if has(req.ConfigValue) && !v.valid(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Attribute Value", fmt.Sprintf("%q is not %s.", req.ConfigValue.ValueString(), v.what))
+	}
+}
+
+func zoneNameValidator() validator.String {
+	return formValidator{"a domain of two parts or more, such as acme.example.com: letters, digits and dashes, with dots between", validZone}
+}
+
+func recordNameValidator() validator.String {
+	return formValidator{"a name in a zone, such as www or _acme-challenge.www; @ for the zone itself; * or *.dev for every name there", validRecordName}
+}
+
 // networkValidator: one IPv4 network, by its first address.
 type networkValidator struct{}
 

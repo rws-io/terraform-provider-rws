@@ -1,12 +1,13 @@
 # terraform-provider-rws
 
 The OpenTofu and Terraform provider for RWS: virtual machines of a tenant, their images,
-public addresses and security groups, and its buckets, over the RWS API.
+public addresses and security groups, its buckets and its DNS, over the RWS API.
 
 - [The provider](docs/index.md)
 - Resources [`rws_vm`](docs/resources/vm.md), [`rws_public_address`](docs/resources/public_address.md),
   [`rws_security_group`](docs/resources/security_group.md), [`rws_bucket`](docs/resources/bucket.md),
-  [`rws_bucket_key`](docs/resources/bucket_key.md) and [`rws_image`](docs/resources/image.md)
+  [`rws_bucket_key`](docs/resources/bucket_key.md), [`rws_image`](docs/resources/image.md),
+  [`rws_dns_zone`](docs/resources/dns_zone.md) and [`rws_dns_record`](docs/resources/dns_record.md)
 - Data sources [`rws_vms`](docs/data-sources/vms.md), [`rws_public_addresses`](docs/data-sources/public_addresses.md),
   [`rws_security_groups`](docs/data-sources/security_groups.md), [`rws_images`](docs/data-sources/images.md) and [`rws_tenant`](docs/data-sources/tenant.md)
 

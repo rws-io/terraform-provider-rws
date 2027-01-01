@@ -163,11 +163,13 @@ type Server struct {
 	Groups     map[string][]Rule
 	Buckets    map[string]*Bucket
 	MaxStorage int64 // the quota, in GiB
-	Forgets    bool  // a bucket's change is said to be done, and is not
+	Forgets    bool  // a bucket's or a record's change is said to be done, and is not
 	Images     map[string]*Image
-	NoImages   bool // the site keeps none of its tenants'
-	SaysImages bool // the quota has an entry images, and the features do not wait for a VM
-	Stops      int  // how often a VM was shut down to be saved
+	NoImages   bool                          // the site keeps none of its tenants'
+	SaysImages bool                          // the quota has an entry images, and the features do not wait for a VM
+	Stops      int                           // how often a VM was shut down to be saved
+	Zones      map[string]map[string]*Record // by zone, then name/type
+	DNSDown    string                        // the DNS server does not run: the code that says so
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change
@@ -180,7 +182,7 @@ type Server struct {
 func New() *Server {
 	return &Server{VMs: map[string]*VM{}, MaxVMs: 5, MaxStatic: 2, FreeStatic: 8, FreeMoving: 8,
 		Addresses: map[string]*Address{}, Groups: map[string][]Rule{}, Buckets: map[string]*Bucket{}, MaxStorage: 10,
-		Images:  map[string]*Image{},
+		Images: map[string]*Image{}, Zones: map[string]map[string]*Record{},
 		changes: map[string]*change{}, replies: map[string][2]string{}}
 }
 
@@ -307,10 +309,13 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 			if s.knowsImages() {
 				features = append(features, "images")
 			}
+			if s.DNSDown == "" {
+				features = append(features, "dns")
+			}
 			if s.SaysImages && !s.NoImages {
 				quota = append(quota, map[string]any{"name": "images", "used": len(s.Images), "limit": 5})
 			}
-			t["features"] = features
+			t["features"], t["domains"] = features, []string{GivenDomain}
 		case SiteHasNone, OldCTM:
 			t["features"] = []string{}
 		}
@@ -336,6 +341,10 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 	case what == "images":
 		if s.Site != OldAPI {
 			return s.images(r, name, body)
+		}
+	case what == "dns_zones":
+		if s.Site != OldAPI {
+			return s.dns(r, body)
 		}
 	case what == "buckets":
 		if s.Site != OldAPI {
