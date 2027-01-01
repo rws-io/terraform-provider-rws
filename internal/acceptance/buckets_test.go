@@ -97,14 +97,27 @@ func TestDefaultsAndASizeWrittenAnotherWay(t *testing.T) {
 
 func TestABucketWithObjectsIsKept(t *testing.T) {
 	p := newPlace(t)
-	p.write(bucket)
+	p.write(bucket + bucketKey)
 	p.apply()
 	p.fake.Put("acme-files", 3)
 	p.empty()
+	// before anything goes: what uses it keeps its key
+	p.fake.Forget()
 	p.fails("force_destroy = true", "destroy", "-auto-approve")
-	if b := p.fake.BucketAt("acme-files"); b == nil || b.Objects != 3 {
-		t.Fatal("its objects are gone")
+	p.write(strings.Replace(bucket, `"acme-files"`, `"acme-other"`, 1) + bucketKey)
+	p.fails("force_destroy = true", "apply", "-auto-approve")
+	if b := p.fake.BucketAt("acme-files"); b == nil || b.Objects != 3 || b.Keys["app"] == nil || p.fake.Count("DELETE", "/") != 0 {
+		t.Fatal("something of it is gone")
 	}
+	// filled after the plan: RWS refuses it
+	p.fake.Put("acme-files", 0)
+	p.write("")
+	p.ok("plan", "-out=late")
+	p.fake.Put("acme-files", 1)
+	p.fails("not_empty", "apply", "late")
+	p.fake.Lock()
+	p.fake.Buckets["acme-files"].Objects = 3
+	p.fake.Unlock()
 	p.write(strings.Replace(bucket, "max_size", "force_destroy = true\n  max_size", 1))
 	p.fake.Forget()
 	p.apply()

@@ -105,6 +105,7 @@ type Bucket struct {
 	URL         string   `json:"url"`
 	Endpoint    string   `json:"endpoint"`
 	Region      string   `json:"region"`
+	Objects     *int64   `json:"objects"` // nil: the storage did not say
 }
 
 // BucketSettings are those of a bucket that can change.

@@ -48,7 +48,7 @@ resource "rws_bucket_key" "app" {
 - **Begin the name with your tenant's.** `uploads` is probably taken, and the refusal does not say by whom. The name of a
   bucket that you remove is kept for you for 30 days.
 - **A new name destroys the bucket** and makes an empty one. With objects in it that is refused, unless `force_destroy` is
-  applied.
+  applied. The plan refuses it, and `tofu destroy` too, so its keys stay.
 - There is one copy of what is in it, on the site's storage. Keep another of what must not be lost.
 - How much is in it is not here, as it would differ at each plan. The RWS console shows it.
 - Versions of an object, bucket policies and object lock are not there. Do not keep OpenTofu's state in a bucket with

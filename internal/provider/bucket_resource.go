@@ -119,6 +119,24 @@ func (r *bucketResource) Configure(_ context.Context, req resource.ConfigureRequ
 func (r *bucketResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.State.Raw.IsNull() {
 		r.needs(ctx, client.FeatureBuckets, false, &resp.Diagnostics)
+		return
+	}
+	var state bucketModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	name := state.Name
+	if !req.Plan.Raw.IsNull() {
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("name"), &name)...)
+	}
+	if resp.Diagnostics.HasError() || !req.Plan.Raw.IsNull() && name.Equal(state.Name) || state.ForceDestroy.ValueBool() {
+		return
+	}
+	// It is to go. RWS refuses one with objects, but what depends on it goes first: its keys would be gone, and it not
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	b, err := r.Bucket(ctx, state.Name.ValueString())
+	if err == nil && b.Objects != nil && *b.Objects > 0 {
+		say(&resp.Diagnostics, "The bucket "+b.Name+" is not empty", &client.Error{Code: client.CodeNotEmpty,
+			Message: fmt.Sprintf("%d objects are in it, so it is not destroyed, nor made anew under another name", *b.Objects)})
 	}
 }
 
