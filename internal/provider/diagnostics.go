@@ -17,7 +17,7 @@ var advice = map[string]string{
 	client.CodeOtherChanges: "The tenant has other changes waiting beside this one. Nothing was applied. " +
 		"Have them applied or taken back in the RWS console, then apply again.",
 	client.CodeOverQuota:   "The data source rws_tenant shows the quota and what is used of it.",
-	client.CodeUnsupported: "This RWS cannot do that yet.",
+	client.CodeUnsupported: "This RWS cannot do that, or not now.",
 	client.CodeExhausted: "The site has none left, whatever your quota says. A VM can do without a dynamic address: write " +
 		"dynamic_address = false. A bucket can ask for a smaller max_size.",
 	client.CodeNotEmpty:    "To destroy it with everything in it, for good: write force_destroy = true, apply that, then destroy.",
@@ -26,7 +26,7 @@ var advice = map[string]string{
 
 var fields = []string{"name", "image", "cores", "memory", "disk", "ssh_public_key", "tenant_keys", "power",
 	"dynamic_address", "security_groups", "rules", "max_size", "public",
-	"cors_origins", "bucket", "access"}
+	"cors_origins", "bucket", "access", "vm"}
 
 // say adds an error of the API, at the attribute it names.
 func say(diags *diag.Diagnostics, summary string, err error) {

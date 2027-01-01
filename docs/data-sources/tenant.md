@@ -32,7 +32,10 @@ output "quota" {
 - `network` (Attributes) The tenant's network.
   - `cidr` (String) Its range of addresses.
   - `gateway` (String) The address of its router.
-- `features` (List of String) What the site has: `public_addresses`, `security_groups`. Empty when it has neither.
+- `features` (List of String) What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own).
+
+`images` is not there when RWS cannot tell yet, as for a tenant without a VM: [`rws_image`](../resources/image.md) is
+tried all the same.
 
 ## The quota beside a change
 

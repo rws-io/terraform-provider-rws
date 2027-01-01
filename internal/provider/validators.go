@@ -18,6 +18,11 @@ func nameValidator() validator.String {
 		"up to 20 lower-case letters, digits and dashes, a letter first and no dash last")
 }
 
+func imageNameValidator() validator.String {
+	return stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`),
+		"up to 40 lower-case letters, digits and dashes, a letter first and no dash last")
+}
+
 func bucketNameValidator() validator.String {
 	return stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`),
 		"3 to 63 lower-case letters, digits and dashes, a letter or digit first and last")

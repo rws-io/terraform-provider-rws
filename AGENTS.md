@@ -3,7 +3,7 @@
 The OpenTofu provider for RWS. README.md says how it is built, installed and tested; docs/ is what users read.
 
 - **It speaks to the RWS API alone** (`/api/v1` of the console), never to ctm. The contract is in the item rws-siy7 of
-  RWS's document store, and in the console's docs/api.md and docs/buckets.md. `internal/fakeapi` answers it for tests:
+  RWS's document store, and in the console's docs/api.md, docs/buckets.md and docs/images.md. `internal/fakeapi` answers it for tests:
   change it only when the contract changes.
 - **`internal/client`** is the API: retries, turns, the endpoint's rules. **`internal/provider`** is what OpenTofu sees.
 - **The secret key** is in no log, error or state. Never log a header or a body. Redirects are not followed.
@@ -20,6 +20,12 @@ The OpenTofu provider for RWS. README.md says how it is built, installed and tes
 - **For a bucket `unconfirmed` is not "done"**: whether it is, is read at the bucket.
 - **A bucket key's `POST` is never just repeated**: a lost answer has left a key whose secret nobody has. It is removed, and
   another made; one that was there before is never touched (`CreateBucketKey`).
+- **An image is never saved to mend another save**: it shuts a VM down. Whatever became of one that was accepted, it is kept in
+  the state with a warning (`making.keeps`); only one that failed and is not there is an error. The first `vm` written for an
+  imported image is believed.
+- **The site may keep images although `features` does not say so** (a tenant without VMs): a plan warns only when the VM is
+  there, and the API has the last word.
+- **Two of the tenant's own images are two**, also when their names differ in a date only (`ownImage`).
 - **An interrupted create is a warning**, so that the VM is not marked to be made anew.
 - **RWS makes a VM known only a while after it accepts it.** The change's id stays in the private state until its end is
   seen (`settle`). A create that ends in `taken` met another's VM: it is never kept in the state, nor removed.

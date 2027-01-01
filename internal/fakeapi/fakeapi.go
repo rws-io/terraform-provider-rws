@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,6 +164,10 @@ type Server struct {
 	Buckets    map[string]*Bucket
 	MaxStorage int64 // the quota, in GiB
 	Forgets    bool  // a bucket's change is said to be done, and is not
+	Images     map[string]*Image
+	NoImages   bool // the site keeps none of its tenants'
+	SaysImages bool // the quota has an entry images, and the features do not wait for a VM
+	Stops      int  // how often a VM was shut down to be saved
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change
@@ -175,6 +180,7 @@ type Server struct {
 func New() *Server {
 	return &Server{VMs: map[string]*VM{}, MaxVMs: 5, MaxStatic: 2, FreeStatic: 8, FreeMoving: 8,
 		Addresses: map[string]*Address{}, Groups: map[string][]Rule{}, Buckets: map[string]*Bucket{}, MaxStorage: 10,
+		Images:  map[string]*Image{},
 		changes: map[string]*change{}, replies: map[string][2]string{}}
 }
 
@@ -297,15 +303,21 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		case SiteHasThem:
 			quota = append(quota, map[string]any{"name": "public_addresses", "used": len(s.Addresses), "limit": s.MaxStatic})
 			quota = append(quota, map[string]any{"name": "storage", "used": fmt.Sprintf("%dG", s.stored("")), "limit": fmt.Sprintf("%dG", s.MaxStorage)})
-			t["features"] = []string{"public_addresses", "security_groups", "buckets"}
+			features := []string{"public_addresses", "security_groups", "buckets"}
+			if s.knowsImages() {
+				features = append(features, "images")
+			}
+			if s.SaysImages && !s.NoImages {
+				quota = append(quota, map[string]any{"name": "images", "used": len(s.Images), "limit": 5})
+			}
+			t["features"] = features
 		case SiteHasNone, OldCTM:
 			t["features"] = []string{}
 		}
 		t["quota"] = quota
 		return 200, t
 	case r.Method == "GET" && path == "/images":
-		return 200, map[string]any{"images": []map[string]any{
-			{"name": "debian-13-20261101", "latest": nil}, {"name": "debian-13-20261217", "latest": "debian-13"}}}
+		return s.allImages()
 	case r.Method == "GET" && path == "/vms":
 		all := []any{}
 		for _, v := range s.VMs {
@@ -320,6 +332,10 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 	case what == "public_addresses" || what == "security_groups":
 		if s.Site != OldAPI {
 			return s.public(r, what, name, body)
+		}
+	case what == "images":
+		if s.Site != OldAPI {
+			return s.images(r, name, body)
 		}
 	case what == "buckets":
 		if s.Site != OldAPI {
@@ -368,12 +384,14 @@ func (s *Server) create(key string, body []byte) (int, any) {
 	switch {
 	case !nameForm.MatchString(in.Name):
 		return 422, refuse("invalid", "not a name", "name")
-	case in.Image != "debian-13" && in.Image != "debian-13-20261101" && in.Image != "debian-13-20261217":
+	case !slices.Contains(siteImages, in.Image) && s.Images[in.Image] == nil:
 		return 422, refuse("invalid", "no such image: "+in.Image, "image")
 	case !okMem || mem < 256:
 		return 422, refuse("invalid", "at least 256M", "memory")
 	case !okDisk || disk < 3*1024:
 		return 422, refuse("invalid", "at least 3G", "disk")
+	case s.Images[in.Image] != nil && sizes.Less(in.Disk, s.Images[in.Image].Disk):
+		return 422, refuse("invalid", "a VM of "+in.Image+" needs a disk of "+s.Images[in.Image].Disk+" or more", "disk")
 	case s.busy():
 		return 409, refuse("busy", "ctm is at work on this tenant", "")
 	case s.VMs[in.Name] != nil:
@@ -501,12 +519,15 @@ func (s *Server) start(kind, action, name, vm string, apply, undo func()) change
 		}
 		if fail != nil {
 			c.State, c.Error = "failed", fail
-			if !keeps {
+			switch {
+			case !keeps:
 				c.undo()
+			case kind == "image": // it is kept, and its VM did not start
+				c.apply()
 			}
 			return
 		}
-		if kind == "vm" && action != "remove" && !c.quiet && s.Site == SiteHasThem {
+		if (kind == "vm" || kind == "image") && action != "remove" && !c.quiet && s.Site == SiteHasThem {
 			answers := !s.NoAnswer
 			c.Answers = &answers
 		}

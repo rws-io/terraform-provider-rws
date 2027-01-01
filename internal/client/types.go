@@ -129,6 +129,7 @@ const (
 	FeaturePublicAddresses = "public_addresses"
 	FeatureSecurityGroups  = "security_groups"
 	FeatureBuckets         = "buckets"
+	FeatureImages          = "images" // the site keeps tenants' own; not there either when RWS cannot tell, as with a tenant without VMs
 )
 
 // The states of a change.
@@ -161,11 +162,18 @@ type Change struct {
 	Answers *bool `json:"answers"`
 }
 
-// Image is one a VM can be made from.
+// Image is one a VM can be made from. All but its name are nil where the API does not say them.
 type Image struct {
-	Name   string  `json:"name"`
-	Latest *string `json:"latest"`
+	Name      string  `json:"name"`
+	Latest    *string `json:"latest"`
+	Kind      *string `json:"kind"` // own, site
+	Disk      *string `json:"disk"` // the least a VM's made from it can be; a tenant's own alone, as what follows
+	Size      *int64  `json:"size"` // bytes
+	CreatedAt *string `json:"created_at"`
 }
+
+// ImageOwn is the kind of an image that the tenant saved.
+const ImageOwn = "own"
 
 // Scalar is a number or a text, kept as a text: a quota counts cores and says memory as 2G.
 type Scalar string

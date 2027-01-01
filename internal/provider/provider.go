@@ -39,7 +39,7 @@ func (p *rwsProvider) Metadata(_ context.Context, _ provider.MetadataRequest, re
 
 func (p *rwsProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Virtual machines at RWS, their public addresses and security groups, for the one tenant and site that the access key is of.",
+		MarkdownDescription: "Virtual machines at RWS, their images, public addresses and security groups, and buckets, for the one tenant and site that the access key is of.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional: true,
@@ -118,6 +118,7 @@ func (p *rwsProvider) Resources(context.Context) []func() resource.Resource {
 		func() resource.Resource { return &groupResource{} },
 		func() resource.Resource { return &bucketResource{} },
 		func() resource.Resource { return &bucketKeyResource{} },
+		func() resource.Resource { return &imageResource{} },
 	}
 }
 

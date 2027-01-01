@@ -30,7 +30,7 @@ output "ssh" {
 ### Required
 
 - `name` (String) Its name, its own among the tenant's: up to 20 lower-case letters, digits and dashes. Another name makes another VM.
-- `image` (String) The image it is made from: `debian-13` for the newest one, or a name with its date. Another image makes another VM. A newer image of the same name does not.
+- `image` (String) The image it is made from: `debian-13` for the newest one, or a name with its date; or one of the tenant's own, `rws_image.base.name`. Another image makes another VM. A newer image of the same name does not.
 - `cores` (Number) How many cores. Changed in place, with a restart.
 - `memory` (String) Its memory, in `M` or `G`, such as `512M` or `2G`. Changed in place, with a restart.
 - `disk` (String) Its disk, in `G` or `T`, such as `20G`. It grows in place and keeps its data. A smaller one is refused: the plan warns, and the apply changes nothing at that VM. A VM that is made anew may have a smaller one.
@@ -62,6 +62,12 @@ make a VM anew.
 The keys are put in as the VM is made. **Leaving an attribute out changes nothing at a VM there is**: taking
 `ssh_public_key` away does not lock that key out. To do that, remove it inside the VM, or make the VM anew
 (`tofu apply -replace=rws_vm.web`). A VM made anew has only what is written.
+
+## An image of its own
+
+A VM can be made from an image that the tenant saved of another, [`rws_image`](image.md). Its `disk` is at least the
+image's: the plan says so, and refuses it where a VM would be destroyed first. Another image saved under the same name
+does not make the VM anew.
 
 ## Its public address
 

@@ -128,7 +128,7 @@ func (s *session) remove(ctx context.Context, limit time.Duration, what string, 
 	}
 }
 
-// making is how a public address, a security group or a bucket is made.
+// making is how all but a VM and a bucket's key is made.
 type making struct {
 	kind, typ, name string // "public address", "rws_public_address"
 	ask             func(context.Context) (*client.Change, error)
@@ -136,6 +136,8 @@ type making struct {
 	read            func(context.Context) (any, error) // the state once it is there
 	// whether an unconfirmed one may be not done at all, as a bucket: read then says whether it is
 	unsure bool
+	keeps  bool          // whether one that is there is kept although its change failed, as an image: made anew it costs more
+	limit  time.Duration // zero: createTimeout
 }
 
 func (s *session) create(ctx context.Context, m making, resp *resource.CreateResponse) {
@@ -148,7 +150,10 @@ func (s *session) create(ctx context.Context, m making, resp *resource.CreateRes
 	}
 	defer unlock()
 	asked := ctx
-	ctx, cancel := context.WithTimeout(ctx, createTimeout)
+	if m.limit == 0 {
+		m.limit = createTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.limit)
 	defer cancel()
 
 	ch, err := m.ask(ctx)
@@ -184,6 +189,10 @@ func (s *session) create(ctx context.Context, m making, resp *resource.CreateRes
 		if readErr == nil && m.unsure && client.HasCode(err, client.CodeUnconfirmed) {
 			err = nil // it is there, and as asked
 		}
+		if readErr == nil && m.keeps && failed && err != nil {
+			resp.Diagnostics.AddWarning(what+" is there, but not all went well", err.Error())
+			err = nil
+		}
 		if readErr == nil {
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 			resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, "")...)
@@ -195,6 +204,9 @@ func (s *session) create(ctx context.Context, m making, resp *resource.CreateRes
 	case err == nil:
 	case asked.Err() != nil:
 		stillMaking(what, &resp.Diagnostics)
+	case m.keeps:
+		resp.Diagnostics.AddWarning(what+": how it ended was not seen", err.Error()+"\n\nRWS may go on with it, and it is in the state. "+
+			"Plan again to see how it is: when it was not made, the plan makes it.")
 	default:
 		say(&resp.Diagnostics, what+" was not made as asked", fmt.Errorf("%w%s", err, untaint))
 	}

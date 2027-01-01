@@ -58,7 +58,7 @@ func (d *tenantDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 			},
 			"features": schema.ListAttribute{
 				Computed: true, ElementType: types.StringType,
-				MarkdownDescription: "What the site has: `public_addresses`, `security_groups`. Empty when it has neither.",
+				MarkdownDescription: "What the site has now: `public_addresses`, `security_groups`, `buckets`, `images` (it keeps tenants' own).",
 			},
 			"network": schema.SingleNestedAttribute{
 				Computed:            true,

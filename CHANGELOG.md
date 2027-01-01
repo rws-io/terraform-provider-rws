@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Images of your own, at the sites that have them. The files of 0.4.0 go on working as they are.
+
+- New `rws_image`: the disk of one of your VMs, saved to make others from: `image = rws_image.base.name`. **The VM is shut
+  down for it and started again**, which the plan says. What programs keep in files goes along, their secrets too.
+- `rws_vm` says in the plan when its disk is smaller than its image's.
+- `rws_images` has the `kind`, `disk`, `size` and `created_at` of each image, your own among them. `rws_tenant`
+  says `images` in `features`. An output of all of either shows these once.
+
 ## 0.4.0
 
 Buckets: storage for files with S3's protocol, at the sites that have it. The files of 0.3.0 go on working as they are.

@@ -3,12 +3,18 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/rws-io/terraform-provider-rws/internal/client"
 	"github.com/rws-io/terraform-provider-rws/internal/sizes"
 )
 
@@ -46,6 +52,50 @@ var imageDate = regexp.MustCompile(`^-[0-9]{8}$`)
 func dated(full, name string) bool {
 	rest, ok := strings.CutPrefix(full, name)
 	return ok && name != "" && imageDate.MatchString(rest)
+}
+
+// images are those a VM can be made from; none when they cannot be read, as the create says what is wrong.
+func (s *session) images(ctx context.Context) []client.Image {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	all, err := s.Images(ctx)
+	if err != nil {
+		return nil
+	}
+	return all
+}
+
+func (r *vmResource) ownImage(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, plan *vmModel, state vmModel) {
+	var written types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("image"), &written)...)
+	if !has(written) || !dated(state.Image.ValueString(), written.ValueString()) {
+		return
+	}
+	// A name with a date is the one without it for a site's image alone: two of the tenant's own are two
+	if slices.ContainsFunc(r.images(ctx), func(i client.Image) bool {
+		return i.Kind != nil && *i.Kind == client.ImageOwn && (i.Name == written.ValueString() || i.Name == state.Image.ValueString())
+	}) {
+		plan.Image = written
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("image"), written)...)
+		resp.RequiresReplace.Append(path.Root("image"))
+	}
+}
+
+// fits says that a disk is smaller than its image's. It is an error where a VM would be destroyed before RWS refuses to
+// make the new one, see destroyAnyway.
+func (r *vmResource) fits(images []client.Image, plan vmModel, anew bool, diags *diag.Diagnostics) {
+	for _, i := range images {
+		if i.Name != plan.Image.ValueString() || i.Disk == nil || !has(plan.Disk) || !sizes.Less(plan.Disk.ValueString(), *i.Disk) {
+			continue
+		}
+		const summary = "The disk is smaller than the image's"
+		text := fmt.Sprintf("The image %s was saved of a disk of %s. Write %s or more.", i.Name, *i.Disk, *i.Disk)
+		if anew {
+			diags.AddAttributeError(path.Root("disk"), summary, text+destroyAnyway)
+		} else {
+			diags.AddAttributeWarning(path.Root("disk"), summary, "An apply will refuse this. "+text)
+		}
+	}
 }
 
 func sameImage(said, written string) bool { return said == written || dated(said, written) }

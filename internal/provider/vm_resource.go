@@ -29,6 +29,7 @@ const (
 	createTimeout = 10 * time.Minute
 	updateTimeout = 10 * time.Minute
 	deleteTimeout = 10 * time.Minute
+	savingTimeout = 95 * time.Minute // of an image: RWS's own limit, and a little
 
 	powerRunning = "running"
 	powerStopped = "stopped"
@@ -82,7 +83,8 @@ func (r *vmResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp 
 			},
 			"image": schema.StringAttribute{
 				Required: true,
-				MarkdownDescription: "The image it is made from: `debian-13` for the newest one, or a name with its date. " +
+				MarkdownDescription: "The image it is made from: `debian-13` for the newest one, or a name with its date; or one of the tenant's own, " +
+					"`rws_image.base.name`. " +
 					"Another image makes another VM. A newer image of the same name does not.",
 				Validators:    []validator.String{stringvalidator.LengthAtLeast(1)},
 				PlanModifiers: []planmodifier.String{imageModifier{}},
@@ -290,6 +292,7 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	}
 	if req.State.Raw.IsNull() {
 		wayIn(plan, &resp.Diagnostics)
+		r.fits(r.images(ctx), plan, false, &resp.Diagnostics)
 		r.possible(ctx, plan, true, &resp.Diagnostics)
 		return
 	}
@@ -297,9 +300,11 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	anew := replaces(ctx, req, plan, state)
+	r.ownImage(ctx, req, resp, &plan, state)
+	anew := len(resp.RequiresReplace) > 0 || replaces(ctx, req, plan, state)
 	if anew {
 		wayIn(plan, &resp.Diagnostics)
+		r.fits(r.images(ctx), plan, true, &resp.Diagnostics)
 	}
 	if summary, text, is := shrinks(plan, state); is && !anew {
 		resp.Diagnostics.AddAttributeWarning(path.Root("disk"), summary, "An apply will refuse this. "+text)
