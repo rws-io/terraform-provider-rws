@@ -981,8 +981,8 @@ func TestRealAPI(t *testing.T) {
 	p.write("")
 	p.apply()
 
-	p.write("data \"rws_tenant\" \"me\" {}\noutput \"has\" { value = \"has ${length(data.rws_tenant.me.features)}\" }\n")
-	if out := p.apply(); strings.Contains(out, "has 0") {
+	p.write("data \"rws_tenant\" \"me\" {}\noutput \"has\" { value = join(\" \", data.rws_tenant.me.features) }\n")
+	if out := p.apply(); !strings.Contains(out, "public_addresses") {
 		t.Log("public addresses and security groups: this site has none")
 		return
 	}

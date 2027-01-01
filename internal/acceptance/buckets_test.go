@@ -256,3 +256,56 @@ func TestABucketGoneElsewhere(t *testing.T) {
 	p.fake.Unlock()
 	p.ok("destroy", "-auto-approve")
 }
+
+// TestRealAPIBuckets makes, changes and removes one bucket, <tenant>-provider-test, and its keys, at the API that the
+// environment names, as TestRealAPI. What is done with the keys is not tried here.
+func TestRealAPIBuckets(t *testing.T) {
+	endpoint := os.Getenv("RWS_TEST_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("RWS_TEST_ENDPOINT is not set")
+	}
+	p := placeAt(t, endpoint, os.Getenv("RWS_TEST_ACCESS_KEY"), os.Getenv("RWS_TEST_SECRET_KEY"))
+	const me = "data \"rws_tenant\" \"me\" {}\n"
+	p.write(me + "output \"has\" { value = join(\" \", data.rws_tenant.me.features) }\n")
+	if !strings.Contains(p.apply(), "buckets") {
+		t.Skip("this site has no buckets")
+	}
+	t.Cleanup(func() {
+		if out, code := p.run("destroy", "-auto-approve"); code != 0 {
+			t.Errorf("destroy: %s", out)
+		}
+	})
+	files := func(more string) string {
+		return me + `
+resource "rws_bucket" "files" {
+  name = "${element(split("/", data.rws_tenant.me.tenant), 1)}-provider-test"
+` + more + "\n}\n"
+	}
+	step := func(what, text string) {
+		t.Helper()
+		p.write(text)
+		if out, code := p.run("apply", "-auto-approve"); code != 0 {
+			t.Fatalf("%s: %s", what, out)
+		}
+		p.empty()
+		t.Logf("%s: done", what)
+	}
+	step("bucket and key", files("")+bucketKey)
+	key := p.is("rws_bucket_key.app")
+	if s, _ := key["secret_access_key"].(string); len(s) < 32 || key["access_key_id"] == "" {
+		t.Error("no key, or no secret")
+	}
+	step("public, with an origin", files("public = true\n cors_origins = [\"https://app.example.com\"]")+bucketKey)
+	step("private again", files("")+bucketKey)
+	if p.is("rws_bucket_key.app")["access_key_id"] != key["access_key_id"] {
+		t.Error("the key is another")
+	}
+	step("a key that reads", files("")+strings.Replace(bucketKey, `"app"`+"\n}", "\"app\"\n  access = \"read_only\"\n}", 1))
+	name, _ := p.is("rws_bucket.files")["name"].(string)
+	p.ok("state", "rm", "rws_bucket.files")
+	p.ok("import", "rws_bucket.files", name)
+	p.empty()
+	p.write(files("max_size = \"900T\""))
+	p.fails("over_quota", "apply", "-auto-approve")
+	step("all away", "")
+}
