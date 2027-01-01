@@ -162,6 +162,7 @@ type Server struct {
 	Groups     map[string][]Rule
 	Buckets    map[string]*Bucket
 	MaxStorage int64 // the quota, in GiB
+	Forgets    bool  // a bucket's change is said to be done, and is not
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change

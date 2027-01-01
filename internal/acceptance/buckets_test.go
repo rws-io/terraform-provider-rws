@@ -231,6 +231,24 @@ func TestTheStorageThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
+func TestAChangeThatIsDoneAndNotThere(t *testing.T) {
+	p := newPlace(t)
+	p.write(bucket)
+	p.apply()
+	forgets := func(is bool) {
+		p.fake.Lock()
+		defer p.fake.Unlock()
+		p.fake.Forgets = is
+	}
+	p.write(strings.Replace(bucket, "5G", "6G", 1))
+	forgets(true)
+	p.fails("the bucket is not as asked", "apply", "-auto-approve")
+	p.plans("0 to add, 1 to change, 0 to destroy") // the state does not say it is
+	forgets(false)
+	p.apply()
+	p.empty()
+}
+
 func TestASiteWithoutStorage(t *testing.T) {
 	for _, kind := range []int{fakeapi.SiteHasNone, fakeapi.OldCTM, fakeapi.OldAPI} {
 		p := newPlace(t)

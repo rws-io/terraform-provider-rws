@@ -215,9 +215,12 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 			}
 			if err == nil || client.HasCode(err, client.CodeUnconfirmed) {
 				var readErr error
-				if b, readErr = r.Bucket(ctx, name); readErr == nil && same(b, settings) {
+				switch b, readErr = r.Bucket(ctx, name); {
+				case readErr == nil && same(b, settings):
 					err = nil
-				} else if err == nil {
+				case err == nil && readErr == nil:
+					err = fmt.Errorf("the change is done, and the bucket is not as asked. Plan again to see what it is now")
+				case err == nil:
 					err = readErr
 				}
 			}

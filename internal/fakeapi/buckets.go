@@ -187,6 +187,9 @@ func (s *Server) bucket(r *http.Request, name string, body []byte) (int, any) {
 			return 409, refuse("busy", "ctm is at work on this tenant", "")
 		}
 		return 202, s.start("bucket", "update", name, "", refused(over(name), func() {
+			if s.Forgets {
+				return
+			}
 			b.GiB, b.Public, b.Origins = next.GiB, next.Public, next.Origins
 		}), func() {})
 	case r.Method == "DELETE":
