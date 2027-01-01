@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+Buckets: storage for files with S3's protocol, at the sites that have it. The files of 0.3.0 go on working as they are.
+
+- New `rws_bucket`: its size, who reads it, and the sites whose pages use it from a browser. One with objects in it is not
+  destroyed unless `force_destroy = true` is applied. Its name is its own among all tenants: begin it with yours.
+- New `rws_bucket_key`: what an S3 client opens one bucket with. Its secret is in the state, and nowhere at RWS.
+- `rws_tenant` says `buckets` in `features`, and has `storage` in its quota.
+
 ## 0.3.0
 
 Public addresses and security groups, at the sites that have them. The files of 0.2.0 go on working as they are.

@@ -37,6 +37,7 @@ func (s *session) give(address, vm string) (other string) {
 var featureNames = map[string]string{
 	client.FeaturePublicAddresses: "public addresses",
 	client.FeatureSecurityGroups:  "security groups",
+	client.FeatureBuckets:         "buckets",
 }
 
 // lacks says that the site does not have what the files ask for; empty when it has.
@@ -127,12 +128,14 @@ func (s *session) remove(ctx context.Context, limit time.Duration, what string, 
 	}
 }
 
-// making is how a public address or a security group is made.
+// making is how a public address, a security group or a bucket is made.
 type making struct {
 	kind, typ, name string // "public address", "rws_public_address"
 	ask             func(context.Context) (*client.Change, error)
 	begun           any                                // the state from when it is accepted
 	read            func(context.Context) (any, error) // the state once it is there
+	// whether an unconfirmed one may be not done at all, as a bucket: read then says whether it is
+	unsure bool
 }
 
 func (s *session) create(ctx context.Context, m making, resp *resource.CreateResponse) {
@@ -158,7 +161,13 @@ func (s *session) create(ctx context.Context, m making, resp *resource.CreateRes
 	if ch != nil {
 		resp.Diagnostics.Append(setPrivate(ctx, resp.Private, privateChange, ch.ID)...)
 	}
-	err = s.follow(ctx, what, ch, err, &resp.Diagnostics)
+	if m.unsure {
+		if err == nil {
+			err = s.Wait(ctx, ch)
+		}
+	} else {
+		err = s.follow(ctx, what, ch, err, &resp.Diagnostics)
+	}
 	failed := errors.As(err, new(*client.ChangeError))
 	if failed && client.HasCode(err, client.CodeTaken) {
 		resp.State.RemoveResource(ctx) // it is another's
@@ -171,6 +180,9 @@ func (s *session) create(ctx context.Context, m making, resp *resource.CreateRes
 			resp.State.RemoveResource(ctx) // it failed and left nothing
 			say(&resp.Diagnostics, summary, err)
 			return
+		}
+		if readErr == nil && m.unsure && client.HasCode(err, client.CodeUnconfirmed) {
+			err = nil // it is there, and as asked
 		}
 		if readErr == nil {
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)

@@ -347,7 +347,8 @@ func groupPath(name string) string { return "/security_groups/" + url.PathEscape
 func only(status int, into any) map[int]any { return map[int]any{status: into} }
 
 // do sends a request until it has an answer that asking again would not change. Each request here is safe to
-// repeat: a PATCH says how a thing is to be, a second DELETE finds nothing, a POST has its key.
+// repeat: a PATCH says how a thing is to be, a second DELETE finds nothing, a POST has its key. A bucket's key has none
+// (CreateBucketKey).
 func (c *Client) do(ctx context.Context, method, path, key string, body any, answers map[int]any) (int, error) {
 	var sent []byte
 	if body != nil {
@@ -427,7 +428,7 @@ func (c *Client) once(ctx context.Context, method, path, key string, body []byte
 		return 0, 0, &lostError{err}
 	}
 	if into, ok := answers[res.StatusCode]; ok {
-		if json.Unmarshal(data, into) != nil {
+		if into != nil && json.Unmarshal(data, into) != nil {
 			return res.StatusCode, 0, c.strange(res)
 		}
 		return res.StatusCode, 0, nil

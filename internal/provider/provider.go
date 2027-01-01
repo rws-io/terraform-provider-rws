@@ -116,6 +116,8 @@ func (p *rwsProvider) Resources(context.Context) []func() resource.Resource {
 		func() resource.Resource { return &vmResource{} },
 		func() resource.Resource { return &addressResource{} },
 		func() resource.Resource { return &groupResource{} },
+		func() resource.Resource { return &bucketResource{} },
+		func() resource.Resource { return &bucketKeyResource{} },
 	}
 }
 

@@ -44,9 +44,10 @@ The endpoint must be `https`. Plain `http` is allowed only to this machine (`loc
 a tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48` and `*.ts.net` names), which encrypts by itself. A name is held to
 the same addresses when it is looked up. Redirects are not followed.
 
-## Sites without public addresses
+## Sites without public addresses or storage
 
-`rws_public_address`, `rws_security_group` and what goes with them at a VM need a site that has them. At another one the
+`rws_public_address`, `rws_security_group` and what goes with them at a VM, and `rws_bucket` with its keys, need a site that
+has them. At another one the
 plan warns, and the apply refuses them; everything else works. [`rws_tenant`](data-sources/tenant.md) lists what a site has, in `features`.
 
 ## Several VMs at once

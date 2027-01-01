@@ -3,7 +3,7 @@
 The OpenTofu provider for RWS. README.md says how it is built, installed and tested; docs/ is what users read.
 
 - **It speaks to the RWS API alone** (`/api/v1` of the console), never to ctm. The contract is in the item rws-siy7 of
-  RWS's document store, and in the console's docs/api.md. `internal/fakeapi` answers it for tests:
+  RWS's document store, and in the console's docs/api.md and docs/buckets.md. `internal/fakeapi` answers it for tests:
   change it only when the contract changes.
 - **`internal/client`** is the API: retries, turns, the endpoint's rules. **`internal/provider`** is what OpenTofu sees.
 - **The secret key** is in no log, error or state. Never log a header or a body. Redirects are not followed.
@@ -17,6 +17,9 @@ The OpenTofu provider for RWS. README.md says how it is built, installed and tes
 - **Which VM has an address is said at the VM**, with no resource for the association, so that a VM made anew has it
   again in the same apply.
 - **An `unconfirmed` change is done and kept**: a warning, never an error, which would have the thing made anew.
+- **For a bucket `unconfirmed` is not "done"**: whether it is, is read at the bucket.
+- **A bucket key's `POST` is never just repeated**: a lost answer has left a key whose secret nobody has. It is removed, and
+  another made; one that was there before is never touched (`CreateBucketKey`).
 - **An interrupted create is a warning**, so that the VM is not marked to be made anew.
 - **RWS makes a VM known only a while after it accepts it.** The change's id stays in the private state until its end is
   seen (`settle`). A create that ends in `taken` met another's VM: it is never kept in the state, nor removed.

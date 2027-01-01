@@ -160,6 +160,8 @@ type Server struct {
 	FreeMoving int    // and of dynamic ones
 	Addresses  map[string]*Address
 	Groups     map[string][]Rule
+	Buckets    map[string]*Bucket
+	MaxStorage int64 // the quota, in GiB
 	Requests   []Request
 	faults     []Fault
 	changes    map[string]*change
@@ -171,7 +173,8 @@ type Server struct {
 // New is a server without VMs.
 func New() *Server {
 	return &Server{VMs: map[string]*VM{}, MaxVMs: 5, MaxStatic: 2, FreeStatic: 8, FreeMoving: 8,
-		Addresses: map[string]*Address{}, Groups: map[string][]Rule{}, changes: map[string]*change{}, replies: map[string][2]string{}}
+		Addresses: map[string]*Address{}, Groups: map[string][]Rule{}, Buckets: map[string]*Bucket{}, MaxStorage: 10,
+		changes: map[string]*change{}, replies: map[string][2]string{}}
 }
 
 // Fail adds faults, used up one by one in their order.
@@ -257,6 +260,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func reply(w http.ResponseWriter, status int, a any) {
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(a)
@@ -288,7 +295,8 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 		switch s.Site {
 		case SiteHasThem:
 			quota = append(quota, map[string]any{"name": "public_addresses", "used": len(s.Addresses), "limit": s.MaxStatic})
-			t["features"] = []string{"public_addresses", "security_groups"}
+			quota = append(quota, map[string]any{"name": "storage", "used": fmt.Sprintf("%dG", s.stored("")), "limit": fmt.Sprintf("%dG", s.MaxStorage)})
+			t["features"] = []string{"public_addresses", "security_groups", "buckets"}
 		case SiteHasNone, OldCTM:
 			t["features"] = []string{}
 		}
@@ -311,6 +319,10 @@ func (s *Server) answer(r *http.Request, path string, body []byte) (int, any) {
 	case what == "public_addresses" || what == "security_groups":
 		if s.Site != OldAPI {
 			return s.public(r, what, name, body)
+		}
+	case what == "buckets":
+		if s.Site != OldAPI {
+			return s.buckets(r, name, body)
 		}
 	case r.Method == "POST" && path == "/vms":
 		return s.create(r.Header.Get("Idempotency-Key"), body)

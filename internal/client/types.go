@@ -95,10 +95,39 @@ type SecurityGroup struct {
 	VMs   []string `json:"vms"`
 }
 
+// Bucket is storage with S3's protocol.
+type Bucket struct {
+	Name        string   `json:"name"`
+	Status      string   `json:"status"` // ok, pending (its making did not end), removing
+	MaxSize     string   `json:"max_size"`
+	Public      bool     `json:"public"`
+	CORSOrigins []string `json:"cors_origins"` // a set
+	URL         string   `json:"url"`
+	Endpoint    string   `json:"endpoint"`
+	Region      string   `json:"region"`
+}
+
+// BucketSettings are those of a bucket that can change.
+type BucketSettings struct {
+	MaxSize     string   `json:"max_size"`
+	Public      bool     `json:"public"`
+	CORSOrigins []string `json:"cors_origins"` // never nil
+}
+
+// BucketKey opens one bucket. Its secret is known only from the answer to its create.
+type BucketKey struct {
+	Name            string `json:"name"`
+	Bucket          string `json:"bucket"`
+	Access          string `json:"access"` // read_write, read_only
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+}
+
 // The features a site may have.
 const (
 	FeaturePublicAddresses = "public_addresses"
 	FeatureSecurityGroups  = "security_groups"
+	FeatureBuckets         = "buckets"
 )
 
 // The states of a change.

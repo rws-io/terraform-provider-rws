@@ -18,6 +18,16 @@ func nameValidator() validator.String {
 		"up to 20 lower-case letters, digits and dashes, a letter first and no dash last")
 }
 
+func bucketNameValidator() validator.String {
+	return stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`),
+		"3 to 63 lower-case letters, digits and dashes, a letter or digit first and last")
+}
+
+func originValidator() validator.String {
+	return stringvalidator.RegexMatches(regexp.MustCompile(`^(\*|https?://[a-z0-9.-]+(:[0-9]{1,5})?)$`),
+		"an origin, such as https://app.example.com, with no path and no slash at its end, or *")
+}
+
 // networkValidator: one IPv4 network, by its first address.
 type networkValidator struct{}
 

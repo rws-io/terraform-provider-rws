@@ -18,8 +18,9 @@ const (
 	CodeInvalid      = "invalid"
 	CodeOverQuota    = "over_quota"
 	CodeUnsupported  = "unsupported"
-	CodeExhausted    = "exhausted"   // the site has no free public address
+	CodeExhausted    = "exhausted"   // the site has no free public address, or not so much storage
 	CodeUnconfirmed  = "unconfirmed" // it is done and kept, but a router may not have it yet
+	CodeNotEmpty     = "not_empty"   // a bucket with objects in it
 	CodeTooMany      = "too_many"
 	CodeRefused      = "refused"
 	CodeUnreachable  = "unreachable"
